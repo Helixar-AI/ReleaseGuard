@@ -394,6 +394,91 @@ func TestInventory_OpenSSHBlockReferencesUseActualBlockNumbers(t *testing.T) {
 	}
 }
 
+func TestInventory_OpenSSHRSAUnparsedReferencesUseBlockNumbers(t *testing.T) {
+	root := t.TempDir()
+	var content bytes.Buffer
+	for range 2 {
+		content.Write(encodePEMForInventoryTest("OPEN"+"SSH RSA PRIVATE "+"KEY", []byte("not a key")))
+	}
+	artifact := writeInventoryArtifact(t, root, "rsa.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 2 {
+		t.Fatalf("assets = %d, want two private-key blocks", len(inventory.Assets))
+	}
+	expected := map[int]string{1: "#1", 4: "#2"}
+	for _, asset := range inventory.Assets {
+		if asset.Kind != model.CryptoAssetPrivateKey || len(asset.Occurrences) != 1 {
+			t.Fatalf("asset = %+v, want one private-key occurrence", asset)
+		}
+		line := asset.Occurrences[0].Line
+		want, ok := expected[line]
+		if !ok || !strings.HasSuffix(asset.Ref, want) {
+			t.Errorf("reference at line %d = %q, want block %q", line, asset.Ref, want)
+		}
+	}
+}
+
+func TestInventory_OpenSSHFamilyBlocksKeepTheirBlockNumbers(t *testing.T) {
+	root := t.TempDir()
+	blocks := []struct {
+		typeName string
+		body     string
+	}{
+		{typeName: "FOO", body: "ignored"},
+		{typeName: "OPEN" + "SSH EC PRIVATE " + "KEY", body: "not a key"},
+		{typeName: "OPEN" + "SSH PRIVATE KEY", body: "not a key"},
+		{typeName: "OPEN" + "SSH DSA PRIVATE " + "KEY", body: "not a key"},
+	}
+	var content bytes.Buffer
+	for _, block := range blocks {
+		content.Write(encodePEMForInventoryTest(block.typeName, []byte(block.body)))
+	}
+	artifact := writeInventoryArtifact(t, root, "families.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 3 {
+		t.Fatalf("assets = %d, want three private-key blocks", len(inventory.Assets))
+	}
+	expected := map[int]string{4: "#2", 7: "#3", 10: "#4"}
+	for _, asset := range inventory.Assets {
+		if asset.Kind != model.CryptoAssetPrivateKey || len(asset.Occurrences) != 1 {
+			t.Fatalf("asset = %+v, want one private-key occurrence", asset)
+		}
+		line := asset.Occurrences[0].Line
+		want, ok := expected[line]
+		if !ok || !strings.HasSuffix(asset.Ref, want) {
+			t.Errorf("reference at line %d = %q, want block %q", line, asset.Ref, want)
+		}
+	}
+}
+
+func TestInventoryReferenceSuffixesResolveConstructedCollisions(t *testing.T) {
+	path := "collision.pem"
+	assets := []inventoryFileAsset{
+		{asset: model.CryptoAsset{Kind: model.CryptoAssetPrivateKey, Occurrences: []model.Occurrence{{Path: path, Line: 9}}}, blockIndex: 2},
+		{asset: model.CryptoAsset{Kind: model.CryptoAssetPrivateKey, Occurrences: []model.Occurrence{{Path: path, Line: 3}}}, blockIndex: 2},
+		{asset: model.CryptoAsset{Kind: model.CryptoAssetPrivateKey, Occurrences: []model.Occurrence{{Path: path, Line: 5}}}, blockIndex: 2},
+	}
+	assignOccurrenceReferenceSuffixes(path, assets)
+	expected := map[int]string{3: "#2", 5: "#2-2", 9: "#2-3"}
+	inventory := &model.CryptoInventory{}
+	entries := make([]inventoryAsset, 0, len(assets))
+	indexed := make(map[string]int)
+	for _, item := range assets {
+		addInventoryAsset(&entries, indexed, item.asset, path, item.blockIndex, true, item.referenceSuffix)
+	}
+	for _, entry := range entries {
+		asset := entry.asset
+		asset.Ref = inventoryAssetReference(entry)
+		line := asset.Occurrences[0].Line
+		want, ok := expected[line]
+		if !ok || !strings.HasSuffix(asset.Ref, want) {
+			t.Errorf("reference at line %d = %q, want suffix %q", line, asset.Ref, want)
+		}
+		inventory.Assets = append(inventory.Assets, asset)
+	}
+	assertUniqueRefs(t, inventory)
+}
+
 func TestInventory_TwoCertsSameKey_OnePublicKeyComponent(t *testing.T) {
 	root := t.TempDir()
 	key := cbomtest.GenECDSA(t, elliptic.P256())

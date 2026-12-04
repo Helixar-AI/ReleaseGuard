@@ -1,7 +1,6 @@
 package cbom
 
 import (
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +18,6 @@ import (
 
 type parseResult struct {
 	objects       []Parsed
-	blockIndexes  []int
 	limit         string
 	recognized    bool
 	notRecognized bool
@@ -31,11 +29,13 @@ type inventoryAsset struct {
 	asset      model.CryptoAsset
 	refPath    string
 	blockIndex int
+	refSuffix  string
 }
 
 type inventoryFileAsset struct {
 	asset             model.CryptoAsset
 	blockIndex        int
+	referenceSuffix   string
 	includeOccurrence bool
 }
 
@@ -74,7 +74,7 @@ func Inventory(root string, artifacts []model.Artifact, cfg *config.Config, cat 
 			skipped = append(skipped, model.SkippedFile{Path: path, Reason: reason})
 		}
 		for _, item := range result.assets {
-			addInventoryAsset(&entries, assetByFingerprint, item.asset, path, item.blockIndex, item.includeOccurrence)
+			addInventoryAsset(&entries, assetByFingerprint, item.asset, path, item.blockIndex, item.includeOccurrence, item.referenceSuffix)
 		}
 	}
 	for _, artifact := range artifacts {
@@ -128,11 +128,7 @@ func Inventory(root string, artifacts []model.Artifact, cfg *config.Config, cat 
 	}
 
 	for index := range entries {
-		if entries[index].asset.Fingerprint.Value != "" {
-			entries[index].asset.Ref = fingerprintReference(entries[index].asset.Kind, entries[index].asset.Fingerprint)
-		} else {
-			entries[index].asset.Ref = occurrenceReference(entries[index].asset.Kind, entries[index].refPath, entries[index].blockIndex)
-		}
+		entries[index].asset.Ref = inventoryAssetReference(entries[index])
 		sort.Slice(entries[index].asset.Occurrences, func(i, j int) bool {
 			left, right := entries[index].asset.Occurrences[i], entries[index].asset.Occurrences[j]
 			if left.Path != right.Path {
@@ -166,7 +162,6 @@ func parseArtifactContents(data []byte, isText bool, extension string) parseResu
 	result := parseResult{}
 	if isText {
 		result.objects, result.limit = ParsePEM(data)
-		result.blockIndexes = parsedPEMBlockIndexes(data, result.objects)
 		result.recognized = len(result.objects) > 0
 	}
 	if isDERExtension(extension) && (!isText || len(result.objects) == 0) {
@@ -179,90 +174,6 @@ func parseArtifactContents(data []byte, isText bool, extension string) parseResu
 	return result
 }
 
-func parsedPEMBlockIndexes(data []byte, objects []Parsed) []int {
-	indexes := make([]int, len(objects))
-	if len(objects) == 0 {
-		return indexes
-	}
-	pemData := data
-	if firstBlock, _ := pem.Decode(pemData); firstBlock == nil && hasEscapedPEM(data) {
-		decoded, beginOffsets := unescapeNewlines(data)
-		pemData, _ = ensurePEMLineBoundaries(decoded, beginOffsets)
-	}
-	remaining := pemData
-	blockIndex := 0
-	objectIndex := 0
-	for len(remaining) > 0 && objectIndex < len(objects) {
-		block, rest := pem.Decode(remaining)
-		if block == nil {
-			break
-		}
-		consumed := len(remaining) - len(rest)
-		if consumed <= 0 {
-			break
-		}
-		blockIndex++
-		if blockIndex > maxPEMBlocks {
-			break
-		}
-		if parsedPEMBlockMatches(block, objects[objectIndex]) {
-			indexes[objectIndex] = blockIndex
-			objectIndex++
-		}
-		remaining = rest
-	}
-	return indexes
-}
-
-func parsedPEMBlockMatches(block *pem.Block, object Parsed) bool {
-	typeName := strings.ToUpper(strings.TrimSpace(block.Type))
-	if object.Kind != parsedPEMBlockKind(typeName) {
-		return false
-	}
-	if object.Kind == model.CryptoAssetCertificate {
-		certificateDER := block.Bytes
-		if typeName == "TRUSTED CERTIFICATE" {
-			certificateDER = firstASN1Element(block.Bytes)
-		}
-		return len(certificateDER) > 0 && fingerprintFromBytes(model.FingerprintSchemeSHA256Cert, certificateDER).Value == object.Fingerprint.Value
-	}
-	if object.Kind == model.CryptoAssetParameters {
-		return fingerprintFromBytes(model.FingerprintSchemeSHA256Params, block.Bytes).Value == object.Fingerprint.Value
-	}
-	if object.Key == nil {
-		return true
-	}
-	if strings.Contains(typeName, "OPENSSH") {
-		return strings.EqualFold(object.Key.Type, "OpenSSH")
-	}
-	if strings.Contains(typeName, "PGP") || strings.Contains(typeName, "OPENPGP") {
-		return strings.EqualFold(object.Key.Type, "OpenPGP")
-	}
-	keyType := strings.ToLower(object.Key.Type)
-	return keyType != "openssh" && keyType != "openpgp"
-}
-
-func parsedPEMBlockKind(typeName string) model.CryptoAssetKind {
-	switch typeName {
-	case "CERTIFICATE", "TRUSTED CERTIFICATE":
-		return model.CryptoAssetCertificate
-	case "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK":
-		return model.CryptoAssetPrivateKey
-	case "PUBLIC KEY", "RSA PUBLIC KEY", "PGP PUBLIC KEY BLOCK":
-		return model.CryptoAssetPublicKey
-	case "DH PARAMETERS":
-		return model.CryptoAssetParameters
-	default:
-		if strings.Contains(typeName, "OPENSSH") && strings.Contains(typeName, "KEY") {
-			if strings.Contains(typeName, "PUBLIC") {
-				return model.CryptoAssetPublicKey
-			}
-			return model.CryptoAssetPrivateKey
-		}
-		return ""
-	}
-}
-
 func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 string, cat *Catalogue, severities config.CBOMSeverities) (result inventoryFileResult, panicked bool) {
 	defer func() {
 		if recover() != nil {
@@ -273,6 +184,7 @@ func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 s
 	if isContainerExtension(extension) {
 		asset := containerAsset(extension, path, cat, severities)
 		result.assets = append(result.assets, inventoryFileAsset{asset: asset, includeOccurrence: true})
+		assignOccurrenceReferenceSuffixes(path, result.assets)
 		return result, false
 	}
 	parsed := parseFile(data, isText, extension)
@@ -281,19 +193,17 @@ func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 s
 	}
 	if bundle, ok := pemBundleAsset(data, parsed, fileSHA256, path, cat, severities); ok {
 		result.assets = append(result.assets, inventoryFileAsset{asset: bundle, includeOccurrence: true})
+		assignOccurrenceReferenceSuffixes(path, result.assets)
 		return result, false
 	}
 	if parsed.notRecognized {
 		result.skipped = append(result.skipped, model.SkippedFileReasonNotRecognised)
 	}
-	for index, object := range parsed.objects {
+	for _, object := range parsed.objects {
 		if object.Kind == "" {
 			continue
 		}
-		blockIndex := 0
-		if index < len(parsed.blockIndexes) {
-			blockIndex = parsed.blockIndexes[index]
-		}
+		blockIndex := object.Block
 		asset, descriptor := assetFromParsed(object, cat, severities)
 		asset.Occurrences = []model.Occurrence{{Path: path, Line: object.Line}}
 		result.assets = append(result.assets, inventoryFileAsset{
@@ -306,6 +216,7 @@ func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 s
 			})
 		}
 	}
+	assignOccurrenceReferenceSuffixes(path, result.assets)
 	return result, false
 }
 
@@ -519,7 +430,38 @@ func containerAsset(extension, path string, cat *Catalogue, severities config.CB
 	}
 }
 
-func addInventoryAsset(entries *[]inventoryAsset, indexed map[string]int, asset model.CryptoAsset, path string, blockIndex int, includeOccurrence bool) {
+func assignOccurrenceReferenceSuffixes(path string, assets []inventoryFileAsset) {
+	order := make([]int, len(assets))
+	for index := range assets {
+		order[index] = index
+		assets[index].referenceSuffix = ""
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		left, right := assets[order[i]].asset.Occurrences, assets[order[j]].asset.Occurrences
+		leftLine, rightLine := 0, 0
+		if len(left) > 0 {
+			leftLine = left[0].Line
+		}
+		if len(right) > 0 {
+			rightLine = right[0].Line
+		}
+		return leftLine < rightLine
+	})
+	counts := make(map[string]int, len(assets))
+	for _, index := range order {
+		item := &assets[index]
+		if item.asset.Fingerprint.Value != "" {
+			continue
+		}
+		base := occurrenceReference(item.asset.Kind, path, item.blockIndex)
+		counts[base]++
+		if counts[base] > 1 {
+			item.referenceSuffix = "-" + fmt.Sprint(counts[base])
+		}
+	}
+}
+
+func addInventoryAsset(entries *[]inventoryAsset, indexed map[string]int, asset model.CryptoAsset, path string, blockIndex int, includeOccurrence bool, refSuffix string) {
 	assetKey := ""
 	if asset.Fingerprint.Value != "" {
 		assetKey = string(asset.Kind) + "\x00" + string(asset.Fingerprint.Scheme) + "\x00" + asset.Fingerprint.Value
@@ -546,7 +488,7 @@ func addInventoryAsset(entries *[]inventoryAsset, indexed map[string]int, asset 
 	if !includeOccurrence {
 		asset.Occurrences = nil
 	}
-	entry := inventoryAsset{asset: asset, refPath: path, blockIndex: blockIndex}
+	entry := inventoryAsset{asset: asset, refPath: path, blockIndex: blockIndex, refSuffix: refSuffix}
 	*entries = append(*entries, entry)
 	if assetKey != "" {
 		indexed[assetKey] = len(*entries) - 1
@@ -559,6 +501,13 @@ func fingerprintReference(kind model.CryptoAssetKind, fingerprint model.Fingerpr
 
 func occurrenceReference(kind model.CryptoAssetKind, path string, blockIndex int) string {
 	return "crypto/" + string(kind) + "/none:" + url.PathEscape(filepath.ToSlash(path)) + "#" + fmt.Sprint(blockIndex)
+}
+
+func inventoryAssetReference(entry inventoryAsset) string {
+	if entry.asset.Fingerprint.Value != "" {
+		return fingerprintReference(entry.asset.Kind, entry.asset.Fingerprint)
+	}
+	return occurrenceReference(entry.asset.Kind, entry.refPath, entry.blockIndex) + entry.refSuffix
 }
 
 func assetLess(left, right model.CryptoAsset) bool {

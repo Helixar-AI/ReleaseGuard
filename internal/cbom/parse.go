@@ -37,6 +37,7 @@ type Parsed struct {
 	Key          *model.KeyInfo
 	KeyUsage     x509.KeyUsage
 	Line         int
+	Block        int // 1-based PEM block ordinal; 0 for DER objects.
 	Note         model.CryptoNoteCode
 }
 
@@ -69,6 +70,7 @@ func parsePEMBlocks(data []byte, beginOffsets map[int]int, source []byte) ([]Par
 		if consumed <= 0 {
 			break
 		}
+		blockCount++
 		blockStart := offset
 		if start := bytes.Index(remaining[:consumed], []byte("-----"+"BEGIN ")); start >= 0 {
 			blockStart += start
@@ -82,15 +84,15 @@ func parsePEMBlocks(data []byte, beginOffsets map[int]int, source []byte) ([]Par
 			}
 		}
 		line := 1 + bytes.Count(source[:sourcePosition], []byte{'\n'})
-		if blockCount == maxPEMBlocks {
+		if blockCount > maxPEMBlocks {
 			return objects, found, "block-limit"
 		}
-		blockCount++
 		if len(block.Bytes) > maxPEMBlockSize {
 			if limit == "" {
 				limit = "block-too-large"
 			}
 		} else if parsed, ok := parsePEMBlock(block, line); ok {
+			parsed.Block = blockCount
 			objects = append(objects, parsed)
 		}
 		offset += consumed

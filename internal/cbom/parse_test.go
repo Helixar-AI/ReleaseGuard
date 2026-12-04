@@ -252,6 +252,27 @@ func TestParse_OpenSSHBlock_RecordedNotParsed(t *testing.T) {
 	}
 }
 
+func TestParsePEM_BlockOrdinalsIncludeUnknownBlocks(t *testing.T) {
+	var content bytes.Buffer
+	content.Write(writePEMBytes(t, "FOO", []byte("ignored")))
+	content.Write(writePEMBytes(t, "OPENSSH "+"PRIVATE KEY", []byte("not a key")))
+	content.Write(writePEMBytes(t, "BAR", []byte("ignored")))
+	content.Write(writePEMBytes(t, "OPENSSH "+"PUBLIC KEY", []byte("not a key")))
+	objects, limit := ParsePEM(content.Bytes())
+	if limit != "" || len(objects) != 2 {
+		t.Fatalf("ParsePEM() returned %d objects with limit %q, want two objects", len(objects), limit)
+	}
+	if objects[0].Block != 2 || objects[0].Kind != model.CryptoAssetPrivateKey ||
+		objects[1].Block != 4 || objects[1].Kind != model.CryptoAssetPublicKey {
+		t.Fatalf("PEM objects = block/kind %d/%q and %d/%q, want 2/private and 4/public", objects[0].Block, objects[0].Kind, objects[1].Block, objects[1].Kind)
+	}
+	_, _, certificateDER := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	derObject, ok := ParseDER(certificateDER)
+	if !ok || derObject.Block != 0 {
+		t.Fatalf("ParseDER() block = %d, parsed = %t, want block zero", derObject.Block, ok)
+	}
+}
+
 func TestParse_OpenPGPBlock_RecordedNotParsed(t *testing.T) {
 	got := parseOnePEM(t, writePEMBytes(t, "PGP PRIVATE "+"KEY BLOCK", []byte("opaque data")))
 	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteNotParsed || got.Family != "" || got.Key == nil || got.Key.Format != "OpenPGP" {
