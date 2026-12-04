@@ -75,14 +75,16 @@ func TestIssueBody_NoKeyBytesAndNoCryptoFindings(t *testing.T) {
 	if !strings.Contains(body, issueFixedPEMEvidence) {
 		t.Error("issue body does not include fixed PEM redaction evidence")
 	}
-	for _, finding := range findings {
-		if strings.Contains(finding.Message, fixture.assetMarker) {
-			t.Errorf("asset marker appears in finding message for %s", finding.Path)
+	t.Run("asset_marker_absent_from_findings_and_issue_text", func(t *testing.T) {
+		for _, finding := range findings {
+			if strings.Contains(finding.Message, fixture.assetMarker) {
+				t.Errorf("asset marker appears in finding message for %s", finding.Path)
+			}
 		}
-	}
-	if strings.Contains(title, fixture.assetMarker) || strings.Contains(body, fixture.assetMarker) {
-		t.Error("asset marker appears in issue title or body")
-	}
+		if strings.Contains(title, fixture.assetMarker) || strings.Contains(body, fixture.assetMarker) {
+			t.Error("asset marker appears in issue title or body")
+		}
+	})
 
 	secretCount := 0
 	for _, finding := range filtered {
@@ -105,13 +107,14 @@ func TestIssueBody_NoKeyBytesAndNoCryptoFindings(t *testing.T) {
 		t.Fatal("issue body has no secret findings to inspect")
 	}
 
-	assertIssueTextHasNoNeedles(t, "issue title", title, fixture.needles)
-	assertIssueTextHasNoNeedles(t, "issue body", body, fixture.needles)
+	assertIssueTextHasNoNeedles(t, "issue title", title, fixture.matcher)
+	assertIssueTextHasNoNeedles(t, "issue body", body, fixture.matcher)
 }
 
 type issueLeakFixture struct {
 	root                 string
 	needles              [][]byte
+	matcher              issueNeedleMatcher
 	markerEvidenceByPath map[string]string
 	assetMarker          string
 }
@@ -238,6 +241,7 @@ func makeIssueLeakFixture(t *testing.T) issueLeakFixture {
 		}
 	}
 	fixture.needles = dedupeIssueNeedles(fixture.needles)
+	fixture.matcher = newIssueNeedleMatcher(fixture.needles)
 	setIssueFixtureTimes(t, root, time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))
 	return fixture
 }
@@ -335,7 +339,7 @@ func appendIssueDERWindows(needles [][]byte, der []byte) [][]byte {
 		strings.ToLower(hex.EncodeToString(der)),
 		strings.ToUpper(hex.EncodeToString(der)),
 	} {
-		for index := 0; index+16 <= len(encoded); index += 16 {
+		for index := 0; index+16 <= len(encoded); index++ {
 			needles = appendIssueNeedle(needles, []byte(encoded[index:index+16]))
 		}
 	}
@@ -400,16 +404,54 @@ func setIssueFixtureTimes(t *testing.T, root string, modified time.Time) {
 	}
 }
 
-func assertIssueTextHasNoNeedles(t *testing.T, label, rendered string, needles [][]byte) {
-	t.Helper()
-	if !cbomtest.ScanForNeedles(rendered, needles) {
-		return
-	}
+type issueNeedleMatcher struct {
+	windows map[[16]byte]int
+	short   []issueIndexedNeedle
+}
+
+type issueIndexedNeedle struct {
+	value []byte
+	index int
+}
+
+func newIssueNeedleMatcher(needles [][]byte) issueNeedleMatcher {
+	matcher := issueNeedleMatcher{windows: make(map[[16]byte]int)}
 	for index, needle := range needles {
-		if bytes.Contains([]byte(rendered), needle) {
-			t.Errorf("generated key material found in %s (needle index %d)", label, index)
-			return
+		if len(needle) < 16 {
+			matcher.short = append(matcher.short, issueIndexedNeedle{value: needle, index: index})
+			continue
+		}
+		for offset := 0; offset+16 <= len(needle); offset++ {
+			var window [16]byte
+			copy(window[:], needle[offset:offset+16])
+			if _, exists := matcher.windows[window]; !exists {
+				matcher.windows[window] = index
+			}
 		}
 	}
-	t.Errorf("generated key material found in %s (needle index unknown)", label)
+	return matcher
+}
+
+func (matcher issueNeedleMatcher) find(rendered string) (int, bool) {
+	data := []byte(rendered)
+	for _, needle := range matcher.short {
+		if bytes.Contains(data, needle.value) {
+			return needle.index, true
+		}
+	}
+	for offset := 0; offset+16 <= len(data); offset++ {
+		var window [16]byte
+		copy(window[:], data[offset:offset+16])
+		if index, ok := matcher.windows[window]; ok {
+			return index, true
+		}
+	}
+	return 0, false
+}
+
+func assertIssueTextHasNoNeedles(t *testing.T, label, rendered string, matcher issueNeedleMatcher) {
+	t.Helper()
+	if index, found := matcher.find(rendered); found {
+		t.Errorf("generated key material found in %s (needle index %d)", label, index)
+	}
 }

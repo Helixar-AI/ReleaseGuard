@@ -29,6 +29,7 @@ const fixedPEMEvidence = "[redacted: PEM block content]"
 type cbomLeakFixture struct {
 	root                 string
 	needles              [][]byte
+	matcher              needleMatcher
 	keyPaths             map[string]struct{}
 	markerEvidenceByPath map[string]string
 	assetMarker          string
@@ -46,20 +47,20 @@ func TestCBOM_NoKeyBytesInAnyOutput(t *testing.T) {
 	for _, format := range []string{"cli", "json", "sarif", "markdown", "html"} {
 		t.Run("check_"+format, func(t *testing.T) {
 			run := runCheckForCBOMTest(t, fixture.root, format, nil)
-			assertOutputDirectoryHasNoNeedles(t, run.outputDir, fixture.needles)
-			assertTextHasNoNeedles(t, "check --format "+format+" stdout", run.stdout, fixture.needles)
-			assertTextHasNoNeedles(t, "check --format "+format+" stderr", run.stderr, fixture.needles)
+			assertOutputDirectoryHasNoNeedles(t, run.outputDir, fixture.matcher)
+			assertTextHasNoNeedles(t, "check --format "+format+" stdout", run.stdout, fixture.matcher)
+			assertTextHasNoNeedles(t, "check --format "+format+" stderr", run.stderr, fixture.matcher)
 		})
 	}
 	t.Run("sbom", func(t *testing.T) {
 		run := runSBOMForCBOMTest(t, fixture.root, nil)
-		assertOutputDirectoryHasNoNeedles(t, run.outputDir, fixture.needles)
-		assertTextHasNoNeedles(t, "sbom stdout", run.stdout, fixture.needles)
-		assertTextHasNoNeedles(t, "sbom stderr", run.stderr, fixture.needles)
+		assertOutputDirectoryHasNoNeedles(t, run.outputDir, fixture.matcher)
+		assertTextHasNoNeedles(t, "sbom stdout", run.stdout, fixture.matcher)
+		assertTextHasNoNeedles(t, "sbom stderr", run.stderr, fixture.matcher)
 	})
 }
 
-func TestCBOM_SecretFindingEvidenceOnKeyFilesIsMarkerOrFixed(t *testing.T) {
+func TestCBOM_SecretFindingEvidenceIsMarkerOrFixed(t *testing.T) {
 	clearSourceDateEpoch(t)
 	fixture := makeCBOMLeakFixture(t)
 	run := runCheckForCBOMTest(t, fixture.root, "json", nil)
@@ -75,36 +76,44 @@ func TestCBOM_SecretFindingEvidenceOnKeyFilesIsMarkerOrFixed(t *testing.T) {
 		t.Fatal("JSON report does not contain the CBOM inventory")
 	}
 
-	keyFindings := make(map[string]int)
-	markerFindings := make(map[string]int)
-	for _, finding := range result.Findings {
-		if strings.Contains(finding.Message, fixture.assetMarker) {
-			t.Errorf("asset marker appears in finding message for %s", finding.Path)
+	t.Run("secret_evidence_redacted_for_all_fixture_files", func(t *testing.T) {
+		secretFindingsByPath := make(map[string]int)
+		markerFindingsByPath := make(map[string]int)
+		for _, finding := range result.Findings {
+			if finding.Category != model.CategorySecret {
+				continue
+			}
+			secretFindingsByPath[finding.Path]++
+			wantEvidence := fixedPEMEvidence
+			if finding.ID == "RG-SEC-010" {
+				wantEvidence = fixture.markerEvidenceByPath[finding.Path]
+				markerFindingsByPath[finding.Path]++
+			}
+			if finding.Evidence != wantEvidence {
+				t.Errorf("secret finding evidence is not redacted as expected for %s (%s)", finding.Path, finding.ID)
+			}
 		}
-		if finding.Category != model.CategorySecret {
-			continue
+		for path := range fixture.keyPaths {
+			if secretFindingsByPath[path] == 0 {
+				t.Errorf("no secret finding was reported for generated key file %s", path)
+			}
+			if markerFindingsByPath[path] == 0 {
+				t.Errorf("no private-key marker finding was reported for generated key file %s", path)
+			}
 		}
-		if _, ok := fixture.keyPaths[finding.Path]; !ok {
-			continue
+		for _, path := range []string{"keyword-body.pem", "escaped-padded.json", "pattern-body.pem"} {
+			if secretFindingsByPath[path] == 0 {
+				t.Errorf("no secret finding was reported for crafted file %s", path)
+			}
 		}
-		keyFindings[finding.Path]++
-		wantEvidence := fixedPEMEvidence
-		if finding.ID == "RG-SEC-010" {
-			wantEvidence = fixture.markerEvidenceByPath[finding.Path]
-			markerFindings[finding.Path]++
+	})
+	t.Run("asset_marker_absent_from_finding_messages", func(t *testing.T) {
+		for _, finding := range result.Findings {
+			if strings.Contains(finding.Message, fixture.assetMarker) {
+				t.Errorf("asset marker appears in finding message for %s", finding.Path)
+			}
 		}
-		if finding.Evidence != wantEvidence {
-			t.Errorf("secret finding evidence is not redacted as expected for %s (%s)", finding.Path, finding.ID)
-		}
-	}
-	for path := range fixture.keyPaths {
-		if keyFindings[path] == 0 {
-			t.Errorf("no secret finding was reported for generated key file %s", path)
-		}
-		if markerFindings[path] == 0 {
-			t.Errorf("no private-key marker finding was reported for generated key file %s", path)
-		}
-	}
+	})
 }
 
 type cbomTestRun struct {
@@ -133,6 +142,8 @@ func runCheckAtLayout(t *testing.T, root, format string, env []string, layout cb
 	if exitCode > 1 {
 		t.Fatalf("check --format %s exit code = %d", format, exitCode)
 	}
+	assertNonEmptyOutput(t, layout.reportPath, "check report")
+	assertNonEmptyOutput(t, filepath.Join(layout.outputDir, "cbom.cdx.json"), "CBOM")
 	return cbomTestRun{outputDir: layout.outputDir, reportPath: layout.reportPath, stdout: stdout, stderr: stderr}
 }
 
@@ -149,7 +160,17 @@ func runSBOMForCBOMTest(t *testing.T, root string, env []string) cbomTestRun {
 	if exitCode != 0 {
 		t.Fatalf("sbom --cbom exit code = %d", exitCode)
 	}
+	assertNonEmptyOutput(t, layout.reportPath, "SBOM report")
+	assertNonEmptyOutput(t, filepath.Join(layout.outputDir, "cbom.cdx.json"), "CBOM")
 	return cbomTestRun{outputDir: layout.outputDir, reportPath: layout.reportPath, stdout: stdout, stderr: stderr}
+}
+
+func assertNonEmptyOutput(t *testing.T, path, label string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		t.Fatalf("%s output is missing or empty", label)
+	}
 }
 
 type cbomTestLayout struct {
@@ -258,6 +279,7 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 
 	keywordPEM := keywordPEMFixture(t)
 	writeCBOMFixtureFile(t, root, "keyword-body.pem", keywordPEM)
+	registerMarkerEvidencePath(&fixture, "keyword-body.pem", "RSA "+"PRIVATE KEY")
 	privatePEMBlocks = append(privatePEMBlocks, keywordPEM)
 
 	escapedType := "PRIVATE " + "KEY"
@@ -271,6 +293,7 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 		t.Fatalf("marshal padded escaped fixture: %v", err)
 	}
 	writeCBOMFixtureFile(t, root, "escaped-padded.json", escapedJSON)
+	registerMarkerEvidencePath(&fixture, "escaped-padded.json", escapedType)
 	privatePEMBlocks = append(privatePEMBlocks, escapedBlock)
 
 	patternMatch := strings.Join([]string{"AKIA", strings.Repeat("A", 16)}, "")
@@ -284,6 +307,7 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 		t.Fatal("pattern-shaped fixture did not preserve its PEM body line")
 	}
 	writeCBOMFixtureFile(t, root, "pattern-body.pem", patternPEM)
+	registerMarkerEvidencePath(&fixture, "pattern-body.pem", "CERTIFICATE")
 	privatePEMBlocks = append(privatePEMBlocks, patternPEM)
 	writeCBOMFixtureFile(t, root, "LICENSE", []byte("SPDX-License-Identifier: Apache-2.0\n"))
 
@@ -302,6 +326,7 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 		}
 	}
 	fixture.needles = dedupeNeedles(fixture.needles)
+	fixture.matcher = newNeedleMatcher(fixture.needles)
 	setFixtureFileTimes(t, root, time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))
 	return fixture
 }
@@ -323,6 +348,10 @@ func registerPrivateKeyFixture(t *testing.T, fixture *cbomLeakFixture, material 
 
 func registerKeyFindingPath(fixture *cbomLeakFixture, path, blockType string) {
 	fixture.keyPaths[path] = struct{}{}
+	registerMarkerEvidencePath(fixture, path, blockType)
+}
+
+func registerMarkerEvidencePath(fixture *cbomLeakFixture, path, blockType string) {
 	matchedHeader := "-----BEGIN " + blockType
 	fixture.markerEvidenceByPath[path] = redactFixtureEvidence(matchedHeader)
 }
@@ -408,7 +437,7 @@ func appendDERWindowNeedles(needles [][]byte, der []byte) [][]byte {
 		strings.ToLower(hex.EncodeToString(der)),
 		strings.ToUpper(hex.EncodeToString(der)),
 	} {
-		for index := 0; index+16 <= len(encoded); index += 16 {
+		for index := 0; index+16 <= len(encoded); index++ {
 			needles = appendNeedle(needles, []byte(encoded[index:index+16]))
 		}
 	}
@@ -473,7 +502,52 @@ func setFixtureFileTimes(t *testing.T, root string, modified time.Time) {
 	}
 }
 
-func assertOutputDirectoryHasNoNeedles(t *testing.T, root string, needles [][]byte) {
+type needleMatcher struct {
+	windows map[[16]byte]int
+	short   []indexedNeedle
+}
+
+type indexedNeedle struct {
+	value []byte
+	index int
+}
+
+func newNeedleMatcher(needles [][]byte) needleMatcher {
+	matcher := needleMatcher{windows: make(map[[16]byte]int)}
+	for index, needle := range needles {
+		if len(needle) < 16 {
+			matcher.short = append(matcher.short, indexedNeedle{value: needle, index: index})
+			continue
+		}
+		for offset := 0; offset+16 <= len(needle); offset++ {
+			var window [16]byte
+			copy(window[:], needle[offset:offset+16])
+			if _, exists := matcher.windows[window]; !exists {
+				matcher.windows[window] = index
+			}
+		}
+	}
+	return matcher
+}
+
+func (matcher needleMatcher) find(rendered string) (int, bool) {
+	data := []byte(rendered)
+	for _, needle := range matcher.short {
+		if bytes.Contains(data, needle.value) {
+			return needle.index, true
+		}
+	}
+	for offset := 0; offset+16 <= len(data); offset++ {
+		var window [16]byte
+		copy(window[:], data[offset:offset+16])
+		if index, ok := matcher.windows[window]; ok {
+			return index, true
+		}
+	}
+	return 0, false
+}
+
+func assertOutputDirectoryHasNoNeedles(t *testing.T, root string, matcher needleMatcher) {
 	t.Helper()
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -490,7 +564,7 @@ func assertOutputDirectoryHasNoNeedles(t *testing.T, root string, needles [][]by
 		if err != nil {
 			return err
 		}
-		assertTextHasNoNeedles(t, filepath.ToSlash(relative), string(data), needles)
+		assertTextHasNoNeedles(t, filepath.ToSlash(relative), string(data), matcher)
 		return nil
 	})
 	if err != nil {
@@ -498,18 +572,11 @@ func assertOutputDirectoryHasNoNeedles(t *testing.T, root string, needles [][]by
 	}
 }
 
-func assertTextHasNoNeedles(t *testing.T, label, rendered string, needles [][]byte) {
+func assertTextHasNoNeedles(t *testing.T, label, rendered string, matcher needleMatcher) {
 	t.Helper()
-	if !cbomtest.ScanForNeedles(rendered, needles) {
-		return
+	if index, found := matcher.find(rendered); found {
+		t.Errorf("generated key material found in %s (needle index %d)", label, index)
 	}
-	for index, needle := range needles {
-		if bytes.Contains([]byte(rendered), needle) {
-			t.Errorf("generated key material found in %s (needle index %d)", label, index)
-			return
-		}
-	}
-	t.Errorf("generated key material found in %s (needle index unknown)", label)
 }
 
 func clearSourceDateEpoch(t *testing.T) {

@@ -59,8 +59,8 @@ func TestCBOM_TwoRunsByteIdentical(t *testing.T) {
 	assertByteIdentical(t, "JSON report with SOURCE_DATE_EPOCH", jsonFirstReport, jsonSecondReport)
 	assertByteIdentical(t, "JSON-run CBOM with SOURCE_DATE_EPOCH", jsonFirstCBOM, jsonSecondCBOM)
 
-	changedTimeRoot := copyCBOMFixtureAtTime(t, fixture.root, time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
-	jsonChanged := runCheckAtLayout(t, changedTimeRoot, "json", []string{"SOURCE_DATE_EPOCH=1700000000"}, jsonLayout)
+	setFixtureFileTimes(t, fixture.root, time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
+	jsonChanged := runCheckAtLayout(t, fixture.root, "json", []string{"SOURCE_DATE_EPOCH=1700000000"}, jsonLayout)
 	jsonChangedReport := readCBOMTestFile(t, jsonChanged.reportPath)
 	jsonChangedCBOM := readCBOMTestFile(t, filepath.Join(jsonChanged.outputDir, "cbom.cdx.json"))
 	if bytes.Equal(jsonFirstReport, jsonChangedReport) {
