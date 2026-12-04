@@ -155,7 +155,12 @@ func TestGoBinary_ReadsBuildInfoOfTestBinary(t *testing.T) {
 	artifact := model.Artifact{Path: filepath.Base(executable), Kind: "file", Tags: []string{"binary"}}
 
 	assets := GoBinaryAssets(root, []model.Artifact{artifact}, catalogue)
-	wantPURL := "pkg:" + stdlib.PURLType + "/" + stdlib.Name + "@" + strings.TrimPrefix(runtime.Version(), "go")
+	version := strings.TrimPrefix(runtime.Version(), "go")
+	stdlibCapability, ok := stdlib.CapabilityForVersion(version)
+	if !ok {
+		t.Fatalf("catalogue has no standard library capability for runtime version %q", version)
+	}
+	wantPURL := "pkg:" + stdlib.PURLType + "/" + stdlib.Name + "@" + version
 	for _, asset := range assets {
 		if asset.Library != nil && asset.Library.PURL == wantPURL {
 			if asset.Ref != wantPURL {
@@ -163,6 +168,12 @@ func TestGoBinary_ReadsBuildInfoOfTestBinary(t *testing.T) {
 			}
 			if asset.Library.Evidence != "go-build-info" {
 				t.Errorf("standard library Evidence = %q, want go-build-info", asset.Library.Evidence)
+			}
+			if asset.Library.PQCapable != stdlibCapability.PQCapable {
+				t.Errorf("standard library PQCapable = %q, want %q", asset.Library.PQCapable, stdlibCapability.PQCapable)
+			}
+			if !reflect.DeepEqual(asset.Library.Provides, stdlibCapability.Provides) {
+				t.Errorf("standard library Provides = %v, want %v", asset.Library.Provides, stdlibCapability.Provides)
 			}
 			return
 		}
@@ -172,7 +183,7 @@ func TestGoBinary_ReadsBuildInfoOfTestBinary(t *testing.T) {
 
 func TestGoBinary_NonGoFileIgnored(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "not-binary"), []byte("ordinary text"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "not-binary"), []byte{0x7f, 'E', 'L', 'F'}, 0o600); err != nil {
 		t.Fatalf("write input file: %v", err)
 	}
 	artifact := model.Artifact{Path: "not-binary", Kind: "file", Tags: []string{"binary"}}
