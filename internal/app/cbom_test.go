@@ -163,9 +163,21 @@ func TestCheckCBOM_SeverityOverrideChangesOutcome(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "server.pem"), testCertificatePEM(t, 1024))
 	extra := "cbom:\n  severities:\n    deprecated: low\nscanning:\n  secrets:\n    enabled: false\n"
-	outcome, _, _ := runCBOMCheck(t, root, extra)
+	outcome, result, _ := runCBOMCheck(t, root, extra)
 	if outcome.Policy != model.OutcomePass {
 		t.Fatalf("policy outcome = %q, want %q after severity override", outcome.Policy, model.OutcomePass)
+	}
+	cryptoFindings := 0
+	for _, finding := range result.Findings {
+		if finding.Category == model.CategoryCrypto {
+			cryptoFindings++
+			if finding.ID != "RG-CRYPTO-030" || finding.Severity != model.SeverityLow {
+				t.Errorf("crypto finding = (%q, %q), want (RG-CRYPTO-030, %q)", finding.ID, finding.Severity, model.SeverityLow)
+			}
+		}
+	}
+	if cryptoFindings != 1 {
+		t.Fatalf("crypto finding count = %d, want 1", cryptoFindings)
 	}
 }
 
@@ -207,15 +219,25 @@ func TestCheckCBOM_CABundleOneAssetOneFinding(t *testing.T) {
 func TestCheckCBOM_ExcludePathsApply(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "excluded", "server.pem"), testCertificatePEM(t, 2048))
+	writeFixtureFile(t, filepath.Join(root, "included", "server.pem"), testCertificatePEM(t, 2048))
 	extra := "scanning:\n  exclude_paths:\n    - excluded\n"
 	_, result, _ := runCBOMCheck(t, root, extra)
 	if result.Crypto == nil {
 		t.Fatal("report has no crypto inventory")
 	}
+	includedCertificateFound := false
 	for _, asset := range result.Crypto.Assets {
-		if asset.Kind == model.CryptoAssetCertificate && hasOccurrencePath(asset, "excluded/server.pem") {
-			t.Fatal("certificate from an excluded path appears in the inventory")
+		if asset.Kind == model.CryptoAssetCertificate {
+			if hasOccurrencePath(asset, "excluded/server.pem") {
+				t.Fatal("certificate from an excluded path appears in the inventory")
+			}
+			if hasOccurrencePath(asset, "included/server.pem") {
+				includedCertificateFound = true
+			}
 		}
+	}
+	if !includedCertificateFound {
+		t.Fatal("certificate from a non-excluded path is absent from the inventory")
 	}
 	for _, finding := range result.Findings {
 		if finding.Category == model.CategoryCrypto && finding.Path == "excluded/server.pem" {

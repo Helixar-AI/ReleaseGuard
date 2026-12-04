@@ -35,17 +35,33 @@ func TestCLI_CBOMFalseOverridesConfig(t *testing.T) {
 	}
 	reportPath := filepath.Join(workDir, "report.json")
 	fixturePath := filepath.Join(fixturesDir(t), "clean-dist")
-	stdout, stderr, exitCode := runCLI(t, workDir, nil,
-		"--config", configPath,
-		"check", fixturePath,
-		"--format", "json",
-		"--out", reportPath,
-		"--cbom=false",
-	)
-	if exitCode != 0 {
-		t.Fatalf("check --cbom=false exit code = %d\nstdout:\n%s\nstderr:\n%s", exitCode, stdout, stderr)
-	}
-	if _, err := os.Stat(filepath.Join(outputDir, "cbom.cdx.json")); !os.IsNotExist(err) {
-		t.Fatalf("CBOM file stat error = %v, want file absent", err)
-	}
+	t.Run("flag false overrides config", func(t *testing.T) {
+		stdout, stderr, exitCode := runCLI(t, workDir, nil,
+			"--config", configPath,
+			"check", fixturePath,
+			"--format", "json",
+			"--out", reportPath,
+			"--cbom=false",
+		)
+		if exitCode != 0 {
+			t.Fatalf("check --cbom=false exit code = %d\nstdout:\n%s\nstderr:\n%s", exitCode, stdout, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, "cbom.cdx.json")); !os.IsNotExist(err) {
+			t.Fatalf("CBOM file stat error = %v, want file absent", err)
+		}
+	})
+	t.Run("unset flag uses config", func(t *testing.T) {
+		stdout, stderr, exitCode := runCLI(t, workDir, nil,
+			"--config", configPath,
+			"check", fixturePath,
+			"--format", "json",
+			"--out", reportPath,
+		)
+		if exitCode != 0 {
+			t.Fatalf("check without --cbom exit code = %d\nstdout:\n%s\nstderr:\n%s", exitCode, stdout, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, "cbom.cdx.json")); err != nil {
+			t.Fatalf("CBOM file stat: %v, want file present", err)
+		}
+	})
 }

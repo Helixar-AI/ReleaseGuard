@@ -28,7 +28,7 @@ func TestCLI_Check_ExitCodeAndStreams(t *testing.T) {
 			wantStdout:   "Policy PASSED.",
 		},
 		{
-			name:         "unreadable path",
+			name:         "missing path",
 			fixture:      "missing-path",
 			wantExitCode: 1,
 			wantStderr:   "collecting artifacts",
