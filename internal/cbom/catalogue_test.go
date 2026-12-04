@@ -150,13 +150,7 @@ func TestCatalogue_ClassesMatchInventoryPolicy(t *testing.T) {
 		{"P-384", model.CryptoClassClassicalInterim},
 		{"Ed25519", model.CryptoClassClassicalPriority},
 	} {
-		var got model.AlgorithmDescriptor
-		var ok bool
-		if strings.HasPrefix(test.name, "RSA-") || strings.HasPrefix(test.name, "DH-") {
-			got, ok = catalogue.AlgorithmByName(test.name)
-		} else {
-			got, ok = catalogue.AlgorithmByName(test.name)
-		}
+		got, ok := catalogue.AlgorithmByName(test.name)
 		if !ok || got.Class != test.class {
 			t.Errorf("AlgorithmByName(%q) = %+v, %v; want class %q", test.name, got, ok, test.class)
 		}
