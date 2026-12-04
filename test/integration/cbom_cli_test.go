@@ -20,6 +20,10 @@ func TestCLI_HelpListsCBOMFlags(t *testing.T) {
 					t.Errorf("%s help does not list %s:\n%s", command, flag, stdout)
 				}
 			}
+			wantCBOMOutHelp := "CBOM output path (default: cbom.output, else <output.directory>/cbom.cdx.json)"
+			if !strings.Contains(stdout, wantCBOMOutHelp) {
+				t.Errorf("%s help does not describe the CBOM output default:\n%s", command, stdout)
+			}
 		})
 	}
 }
