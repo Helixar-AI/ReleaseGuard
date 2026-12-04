@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"encoding/base64"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,6 +53,31 @@ func TestPEMTracker_Table(t *testing.T) {
 		{secondBegin + len(begin), secondEnd},
 	}}
 
+	bodyShapeLine := syntheticPEMBodyShapeLine(t)
+	restartedLines := []string{begin}
+	restartedWant := [][][2]int{nil}
+	for range 498 {
+		restartedLines = append(restartedLines, "plain filler line")
+		restartedWant = append(restartedWant, [][2]int{{0, len("plain filler line")}})
+	}
+	restartedLines = append(restartedLines, begin)
+	restartedWant = append(restartedWant, nil)
+	for range 10 {
+		restartedLines = append(restartedLines, bodyShapeLine)
+		restartedWant = append(restartedWant, [][2]int{{0, len(bodyShapeLine)}})
+	}
+	restartedLines = append(restartedLines, end)
+	restartedWant = append(restartedWant, nil)
+
+	longBodyLines := []string{begin}
+	longBodyWant := [][][2]int{nil}
+	for range 600 {
+		longBodyLines = append(longBodyLines, bodyShapeLine)
+		longBodyWant = append(longBodyWant, [][2]int{{0, len(bodyShapeLine)}})
+	}
+	longBodyLines = append(longBodyLines, end)
+	longBodyWant = append(longBodyWant, nil)
+
 	tests := []struct {
 		name  string
 		lines []string
@@ -64,21 +90,51 @@ func TestPEMTracker_Table(t *testing.T) {
 		{name: "marker text excluded from carried range", lines: []string{begin, carriedLine}, want: carriedLineWant},
 		{name: "CRLF content", lines: crlfLines, want: crlfWant},
 		{name: "two blocks on one line", lines: []string{twoBlocks}, want: twoBlocksWant},
+		{name: "begin marker restarts line count", lines: restartedLines, want: restartedWant},
+		{name: "body-shaped lines extend long block", lines: longBodyLines, want: longBodyWant},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			tracker := pemTracker{}
+			mismatches := 0
+			firstMismatch := -1
 			for i, line := range test.lines {
 				got := tracker.line(line)
 				if !reflect.DeepEqual(got, test.want[i]) {
-					t.Errorf("line %d returned %d ranges, want %d", i, len(got), len(test.want[i]))
+					mismatches++
+					if firstMismatch == -1 {
+						firstMismatch = i
+					}
 				}
+			}
+			if mismatches > 0 {
+				t.Errorf("%d line ranges mismatched; first mismatch at line %d", mismatches, firstMismatch)
 			}
 		})
 	}
 }
 
+func TestPEMTracker_StrayBeginExpiresAfterNoBodyLines(t *testing.T) {
+	tracker := pemTracker{}
+	tracker.line(pemTestMarker("BEGIN", "PRIVATE KEY"))
+	for range 500 {
+		tracker.line("plain filler line")
+	}
+	if inside := tracker.line("outside"); len(inside) != 0 {
+		t.Errorf("plain line after the limit returned %d inside ranges", len(inside))
+	}
+}
+
 func pemTestMarker(kind, label string) string {
 	return strings.Join([]string{"-----", kind, " ", label, "-----"}, "")
+}
+
+func syntheticPEMBodyShapeLine(t *testing.T) string {
+	t.Helper()
+	line := base64.StdEncoding.EncodeToString(make([]byte, 48))
+	if len(line) != 64 {
+		t.Fatal("body-shaped fixture has an unexpected length")
+	}
+	return line
 }

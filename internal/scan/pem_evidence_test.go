@@ -79,6 +79,63 @@ func TestSecrets_PatternEvidenceInsidePEMBodyIsFixed(t *testing.T) {
 	}
 }
 
+func TestPEM_LongBlockEntropyEvidenceIsRedacted(t *testing.T) {
+	root := t.TempDir()
+	targetBodyLine := syntheticPEMEntropyBodyLine(t)
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: decodePEMBodyLine(t, targetBodyLine),
+	})
+	pemLines := strings.Split(strings.TrimSuffix(string(pemBytes), "\n"), "\n")
+	contentLines := []string{pemLines[0]}
+	for range 600 {
+		contentLines = append(contentLines, syntheticPEMBodyShapeLine(t))
+	}
+	contentLines = append(contentLines, pemLines[1:]...)
+	artifact := writeSecretTestFile(t, root, "long.pem", []byte(strings.Join(contentLines, "\n")+"\n"), "text/plain")
+
+	finding := findSecretTestFinding(t, scanSecretTestFiles(t, root, artifact), "RG-SEC-099", artifact.Path)
+	bodyFragmentLeak := strings.Contains(finding.Evidence, targetBodyLine[:4]) ||
+		strings.Contains(finding.Evidence, targetBodyLine[len(targetBodyLine)-4:])
+	if finding.Line <= 500 {
+		t.Errorf("entropy finding line %d is not past line 500", finding.Line)
+	}
+	if finding.Evidence != testPEMRedaction {
+		t.Errorf("evidence uses PEM redaction: %t; body-fragment leak: %t", finding.Evidence == testPEMRedaction, bodyFragmentLeak)
+	}
+}
+
+func TestPEM_CRLFContentPreservesEvidence(t *testing.T) {
+	root := t.TempDir()
+	patternMatch := strings.Join([]string{"AKIA", strings.Repeat("A", 16)}, "")
+	entropyToken := syntheticEntropyToken()
+	bodyLine := syntheticPEMEntropyBodyLine(t)
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: decodePEMBodyLine(t, bodyLine),
+	})
+	pemLines := strings.Split(strings.TrimSuffix(string(pemBytes), "\n"), "\n")
+	contentLines := []string{"credential=" + patternMatch}
+	contentLines = append(contentLines, pemLines...)
+	contentLines = append(contentLines, "key "+entropyToken)
+	content := strings.Join(contentLines, "\r\n") + "\r\n"
+	artifact := writeSecretTestFile(t, root, "crlf.pem", []byte(content), "text/plain")
+
+	findings := scanSecretTestFiles(t, root, artifact)
+	patternFinding := findSecretTestFindingAt(t, findings, "RG-SEC-001", artifact.Path, 1)
+	if patternFinding.Evidence != redactSecret(patternMatch) {
+		t.Error("pattern evidence outside CRLF PEM content changed")
+	}
+	bodyFinding := findSecretTestFindingAt(t, findings, "RG-SEC-099", artifact.Path, 3)
+	if bodyFinding.Evidence != testPEMRedaction {
+		t.Errorf("entropy evidence uses PEM redaction: %t", bodyFinding.Evidence == testPEMRedaction)
+	}
+	outsideFinding := findSecretTestFindingAt(t, findings, "RG-SEC-099", artifact.Path, 5)
+	if outsideFinding.Evidence != redactSecret(entropyToken) {
+		t.Error("entropy evidence after CRLF PEM content changed")
+	}
+}
+
 func TestSecrets_PrivateKeyMarkerEvidenceUnchanged(t *testing.T) {
 	root := t.TempDir()
 	entropyPEM := pem.EncodeToMemory(&pem.Block{
@@ -163,6 +220,17 @@ func findSecretTestFinding(t *testing.T, findings []model.Finding, id, path stri
 		}
 	}
 	t.Fatalf("finding %s for path %s was not produced", id, path)
+	return model.Finding{}
+}
+
+func findSecretTestFindingAt(t *testing.T, findings []model.Finding, id, path string, line int) model.Finding {
+	t.Helper()
+	for _, finding := range findings {
+		if finding.ID == id && finding.Path == path && finding.Line == line {
+			return finding
+		}
+	}
+	t.Fatalf("finding %s for path %s at line %d was not produced", id, path, line)
 	return model.Finding{}
 }
 
