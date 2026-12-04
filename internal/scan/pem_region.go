@@ -8,14 +8,18 @@ import (
 
 const pemRedaction = "[redacted: PEM block content]"
 
+const pemLineLimit = 500
+
 var (
 	pemBeginMarker = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----`)
 	pemEndMarker   = regexp.MustCompile(`-----END [A-Z0-9 ]+-----`)
+	pemBodyRun     = regexp.MustCompile(`[A-Za-z0-9+/=]{40,}`)
 )
 
+// pemTracker closes a block at END or after 500 consecutive lines without a 40-character base64 run.
 type pemTracker struct {
-	inBlock         bool
-	linesWithoutEnd int
+	inBlock             bool
+	linesWithoutBodyRun int
 }
 
 func (t *pemTracker) line(raw string) (inside [][2]int) {
@@ -28,25 +32,19 @@ func (t *pemTracker) line(raw string) (inside [][2]int) {
 			if len(raw) > 0 {
 				inside = appendPEMRange(inside, 0, len(raw))
 			}
-			t.linesWithoutEnd++
 		} else {
 			if ends[0][0] > 0 {
 				inside = appendPEMRange(inside, 0, ends[0][0])
 			}
-			t.linesWithoutEnd = 0
 		}
 	}
 
 	lastBegin, lastEnd := -1, -1
-	for _, marker := range begins {
-		if marker[0] > lastBegin {
-			lastBegin = marker[0]
-		}
+	if len(begins) > 0 {
+		lastBegin = begins[len(begins)-1][0]
 	}
-	for _, marker := range ends {
-		if marker[0] > lastEnd {
-			lastEnd = marker[0]
-		}
+	if len(ends) > 0 {
+		lastEnd = ends[len(ends)-1][0]
 	}
 
 	for _, begin := range begins {
@@ -62,27 +60,36 @@ func (t *pemTracker) line(raw string) (inside [][2]int) {
 		}
 	}
 
-	if lastBegin > lastEnd {
+	openedOnLine := lastBegin > lastEnd
+	if openedOnLine {
 		t.inBlock = true
-		if !wasInBlock || len(ends) > 0 {
-			t.linesWithoutEnd = 0
-		}
+		t.linesWithoutBodyRun = 0
 	} else if lastEnd >= 0 {
 		t.inBlock = false
-		t.linesWithoutEnd = 0
+		t.linesWithoutBodyRun = 0
 	} else if !wasInBlock && lastBegin < 0 {
-		t.linesWithoutEnd = 0
+		t.linesWithoutBodyRun = 0
 	}
 
-	if wasInBlock && len(ends) == 0 && t.linesWithoutEnd >= 500 {
-		t.inBlock = false
-		t.linesWithoutEnd = 0
+	if t.inBlock {
+		if pemBodyShapeOnLine(raw, inside) {
+			t.linesWithoutBodyRun = 0
+		} else if !openedOnLine {
+			t.linesWithoutBodyRun++
+			if t.linesWithoutBodyRun >= pemLineLimit {
+				t.inBlock = false
+				t.linesWithoutBodyRun = 0
+			}
+		}
 	}
 
 	return excludePEMMarkers(inside, begins, ends)
 }
 
 func excludePEMMarkers(ranges [][2]int, begins, ends [][]int) [][2]int {
+	if len(begins)+len(ends) == 0 {
+		return ranges
+	}
 	markers := make([][2]int, 0, len(begins)+len(ends))
 	for _, marker := range begins {
 		markers = append(markers, [2]int{marker[0], marker[1]})
@@ -119,6 +126,15 @@ func excludePEMMarkers(ranges [][2]int, begins, ends [][]int) [][2]int {
 		}
 	}
 	return content
+}
+
+func pemBodyShapeOnLine(raw string, inside [][2]int) bool {
+	for _, region := range inside {
+		if pemBodyRun.MatchString(raw[region[0]:region[1]]) {
+			return true
+		}
+	}
+	return false
 }
 
 func appendPEMRange(ranges [][2]int, start, end int) [][2]int {
