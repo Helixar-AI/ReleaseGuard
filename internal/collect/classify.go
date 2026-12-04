@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// IsText reports whether a MIME type should be scanned as text.
+// IsText determines which MIME types scanners read as text. Classify uses a
+// separate rule for its binary tag; application/x-sh is text here but tagged binary.
 func IsText(mime string) bool {
 	if strings.HasPrefix(mime, "text/") {
 		return true

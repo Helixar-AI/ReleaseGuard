@@ -10,6 +10,8 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
+// Scanner selection tests set MIME values directly to exercise selection
+// independently of MIME detection.
 func TestSecretsScanner_SelectsTextFilesOnly(t *testing.T) {
 	root := t.TempDir()
 	accessKey := "AKIA" + strings.Repeat("A", 16)
