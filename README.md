@@ -85,6 +85,7 @@ releaseguard harden ./dist
 - **Default format**: CycloneDX 1.6 JSON, written to `sbom.cdx.json`
 - **SPDX option**: `--format spdx` remains accepted, but currently writes ReleaseGuard's internal JSON shape and warns that it is not a conformant SPDX document
 - **Legacy format**: `--format releaseguard-json` writes the previous internal JSON shape and remains available for compatibility
+- The CycloneDX `sbom.cdx.json` shape changed: it omits the old `format`, `generated_at`, `input_path`, and `total` keys, uses CycloneDX license and hash structures, and merges duplicate purls. Use `--format releaseguard-json` to retain the old keys.
 - VEX enrichment via OSV.dev
 
 ### Hardening Transforms
@@ -177,7 +178,7 @@ Renders as: [\![ReleaseGuard](https://img.shields.io/badge/releaseguard-passing-
 | `releaseguard sign <artifact>` | `--mode <keyless\|local>`, `--key <file>` |
 
 > **Note:** `--fail-on` is **not** a CLI flag. Severity gating (which findings
-> fail the build) is configured in `.releaseguard.yml` under `policy.fail-on`.
+> fail the build) is configured in `.releaseguard.yml` under `policy.fail_on`.
 > The `fail-on` input on the GitHub Action is documentation-only and does not
 > pass any flag to the CLI.
 
@@ -225,36 +226,41 @@ output:
   directory: ./.releaseguard
 ```
 
-| Classification or asset type | Default severity |
-|---|---|
-| `post-quantum` | `pass` |
-| `hybrid` | `pass` |
-| `classical-interim` | `low` |
-| `classical-priority`, signature or undetermined usage | `medium` |
-| `classical-priority`, key-exchange usage | `high` |
-| `deprecated` | `high` |
-| `certificate-bundle` | `info` |
-| `unclassified` | `info` |
+| Classification or rule | Default severity | Detection note |
+|---|---|---|
+| `post-quantum` | `pass` | - |
+| `hybrid` | `pass` | - |
+| `classical-interim` | `low` | - |
+| `classical-priority`, signature or undetermined usage | `medium` | - |
+| `classical-priority`, key-exchange usage | `high` | - |
+| `deprecated` | `high` | - |
+| `certificate-bundle` | `info` | - |
+| `unclassified` | `info` | - |
+| `RG-CRYPTO-033`, deprecated TLS protocol below version 1.2 | `high` | Detection not implemented in this version. |
+| `RG-CRYPTO-034`, deprecated JWT `alg` `none` | `critical` (intended default) | Detection not implemented in this version. |
 
 A certificate bundle with deprecated members uses the configured `deprecated` severity.
 
-`pass` suppresses a crypto finding. Algorithm, library, and signing-scheme components do not produce crypto findings. The catalogue contains three groups of entries whose detection is not implemented in this version:
+`pass` suppresses a crypto finding. Algorithm, library, and signing-scheme components do not produce crypto findings. The algorithm catalogue also contains entries marked as not implemented; the parser does not identify these groups:
 
 | Detection group | Class | Status |
 |---|---|---|
 | The `SLH-DSA` algorithm record | `post-quantum` | Detection not implemented in this version. |
-| Hybrid protocol key exchanges using P-256 with ML-KEM-768, Curve25519 with ML-KEM-768, and P-384 with ML-KEM-1024 | `hybrid` | Detection not implemented in this version. Protocol negotiation is outside the inventory parser. |
+| Hybrid TLS key exchanges using P-256 with ML-KEM-768, Curve25519 with ML-KEM-768, and P-384 with ML-KEM-1024 | `hybrid` | Detection not implemented in this version. Protocol negotiation is outside the inventory parser. |
 | The hybrid SSH key exchange and X-Wing keys | `hybrid` | Detection not implemented in this version. The parser does not identify this SSH key exchange or X-Wing keys. |
 
-Crypto findings include a rule ID. Rule versions are carried by crypto findings only. A `policy.fail_on` category gate for `crypto` fails when any crypto finding is present. The existing default severity gates also apply: critical and high findings fail by default. For example:
+Crypto findings include a rule ID. Rule versions are carried by crypto findings only. The default `policy.fail_on` list fails `critical` and `high` findings and findings in the `secret` category. Setting `policy.fail_on` in config replaces that list, so repeat any default gates that should remain. A `category: crypto` gate fails on every crypto finding regardless of severity, including `info` findings such as CA bundles and unclassified material. For example, this keeps all defaults and adds the crypto category gate:
 
 ```yaml
 policy:
   fail_on:
+    - severity: critical
+    - severity: high
+    - category: secret
     - category: crypto
 ```
 
-Use `cbom.severities` to override class defaults. Setting a value to `pass` suppresses findings for that classification. Crypto findings are excluded from GitHub issue creation.
+Because a category gate also fails on `info` findings, prefer severity gates with `cbom.severities` overrides for more selective crypto gating. Setting a severity to `pass` suppresses findings for that classification. Crypto findings are excluded from GitHub issue creation.
 
 The CBOM includes certificate subject and issuer names. Review them before sharing the output. Private key bytes are not included in the CBOM; key references use fingerprints. The `signing.mode` config value defaults to `keyless` and must be `keyless` or `local`; another value causes config loading to fail.
 
@@ -287,10 +293,10 @@ The same ReleaseGuard binary, command arguments, input files including their mod
 | `sbom.cdx.json` | Yes | Yes |
 | SARIF report | Yes | Yes |
 | `crypto` object in the JSON report | Yes | Yes |
-| Whole JSON report from `check --format json` | No, it has three wall-clock values | No, the report timestamps still use the wall clock |
+| Whole JSON report from `check --format json` | No, it has three wall-clock values | Yes |
 | `sbom.releaseguard.json` and `--format spdx` output | No, they retain generated time and component-order behavior | No, these previous formats are unchanged |
 
-When set, `SOURCE_DATE_EPOCH` must be a non-negative integer. CycloneDX timestamps use that value. The three timestamps in the `check` result remain wall-clock values in the current implementation, whether or not the variable is set. When it is unset, CycloneDX output omits its timestamp.
+When set, `SOURCE_DATE_EPOCH` must be a non-negative integer whose timestamp year is at most 9999. It supplies `timestamp`, `manifest.generated_at`, and `policy_result.timestamp` in the `check` result and the CycloneDX `metadata.timestamp`. A non-integer, negative, or out-of-range value, including one that produces a year above 9999, makes `check` exit with code 1 before scanning; CycloneDX output also exits with code 1 for an invalid or out-of-range value. When unset, `check` timestamps use wall-clock time and CycloneDX output omits its timestamp.
 
 ---
 

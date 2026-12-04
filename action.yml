@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "false"
   cbom:
-    description: Generate a Cryptographic Bill of Materials during check
+    description: 'Enable CBOM during check. A cbom: false input does not override cbom.enabled: true in the config.'
     required: false
     default: "false"
   fix:

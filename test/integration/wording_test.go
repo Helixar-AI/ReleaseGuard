@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,17 +19,19 @@ func TestPublicText_NoForbiddenPhrases(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			text := readRepositoryFile(t, path)
 			if phrase := forbiddenPublicPhrase(text); phrase != "" {
-				t.Errorf("%s contains disallowed public wording", path)
+				t.Errorf("%s contains %q", path, phrase)
 			}
 		})
 	}
 
-	t.Run("detector recognizes a forbidden phrase", func(t *testing.T) {
-		input := strings.Join([]string{"Quantum", "-", "proof"}, "")
-		if forbiddenPublicPhrase(input) == "" {
-			t.Fatal("detector did not recognize a case-insensitive forbidden phrase")
-		}
-	})
+	for index, phrase := range forbiddenPublicPhrases() {
+		t.Run(fmt.Sprintf("detects mixed-case phrase %d", index+1), func(t *testing.T) {
+			input := mixedCase(phrase)
+			if forbiddenPublicPhrase(input) == "" {
+				t.Fatalf("detector did not recognize mixed-case form of %q", phrase)
+			}
+		})
+	}
 }
 
 func TestPublicText_READMEStatesScope(t *testing.T) {
@@ -86,7 +89,17 @@ func readRepositoryFile(t *testing.T, path string) string {
 
 func forbiddenPublicPhrase(text string) string {
 	text = strings.ToLower(text)
-	phrases := []string{
+	for _, phrase := range forbiddenPublicPhrases() {
+		phrase = strings.ToLower(phrase)
+		if strings.Contains(text, phrase) {
+			return phrase
+		}
+	}
+	return ""
+}
+
+func forbiddenPublicPhrases() []string {
+	return []string{
 		strings.Join([]string{"quantum", "-", "proof"}, ""),
 		strings.Join([]string{"quantum", " ", "proof"}, ""),
 		strings.Join([]string{"quantum", "-", "safe", " ", "guarantee"}, ""),
@@ -95,12 +108,18 @@ func forbiddenPublicPhrase(text string) string {
 		strings.Join([]string{"fail", "-", "open"}, ""),
 		strings.Join([]string{"fail", " ", "open"}, ""),
 	}
-	for _, phrase := range phrases {
-		if strings.Contains(text, phrase) {
-			return phrase
+}
+
+func mixedCase(text string) string {
+	var result strings.Builder
+	for index, r := range text {
+		if index%2 == 0 {
+			result.WriteString(strings.ToUpper(string(r)))
+		} else {
+			result.WriteString(strings.ToLower(string(r)))
 		}
 	}
-	return ""
+	return result.String()
 }
 
 func textBetween(text, start, end string) (string, bool) {
