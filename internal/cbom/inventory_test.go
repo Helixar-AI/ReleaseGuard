@@ -103,6 +103,52 @@ func TestInventory_CABundle_MixedMembers(t *testing.T) {
 	}
 }
 
+func TestInventory_PrivateKeyNamedBlockDisqualifiesBundle(t *testing.T) {
+	root := t.TempDir()
+	var content bytes.Buffer
+	for range 5 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		content.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", der))
+	}
+	content.Write(encodePEMForInventoryTest("SSH2 ENCRYPTED PRIVATE "+"KEY", []byte("test block")))
+	artifact := writeInventoryArtifact(t, root, "roots.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	for _, asset := range inventory.Assets {
+		if asset.Kind == model.CryptoAssetCertificateBundle {
+			t.Fatal("bundle containing a private-key block was accepted")
+		}
+	}
+}
+
+func TestInventory_V1RootWithUnverifiableSignatureCountsAsCA(t *testing.T) {
+	root := t.TempDir()
+	var bundle bytes.Buffer
+	for range 10 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", der))
+	}
+	_, _, versionOneDER := cbomtest.V1RootCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	versionOneDER = append([]byte(nil), versionOneDER...)
+	versionOneDER[len(versionOneDER)-1] ^= 1
+	certificate, err := x509.ParseCertificate(versionOneDER)
+	if err != nil {
+		t.Fatalf("parse generated version 1 certificate: %v", err)
+	}
+	if certificate.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil {
+		t.Fatal("flipped signature still verifies")
+	}
+	bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", versionOneDER))
+
+	artifact := writeInventoryArtifact(t, root, "roots.pem", bundle.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 1 || inventory.Assets[0].Kind != model.CryptoAssetCertificateBundle {
+		t.Fatalf("assets = %d, want one certificate bundle", len(inventory.Assets))
+	}
+	if inventory.Assets[0].Bundle == nil || inventory.Assets[0].Bundle.Count != 11 {
+		t.Fatalf("bundle summary = %+v, want 11 members", inventory.Assets[0].Bundle)
+	}
+}
+
 func TestInventory_TwoBundlesDifferingInUnparseableMember_TwoAssets(t *testing.T) {
 	root := t.TempDir()
 	certificates := make([][]byte, 5)
@@ -308,6 +354,46 @@ func TestInventory_TwoUnfingerprintedFiles_TwoAssetsTwoRefs(t *testing.T) {
 	}
 }
 
+func TestInventory_OpenSSHBlockReferencesUseActualBlockNumbers(t *testing.T) {
+	root := t.TempDir()
+	blocks := []struct {
+		typeName string
+		body     string
+	}{
+		{typeName: "FOO", body: "ignored one"},
+		{typeName: "FOO", body: "ignored two"},
+		{typeName: "OPEN" + "SSH PRIVATE KEY", body: "private test one"},
+		{typeName: "OPEN" + "SSH PUBLIC KEY", body: "public test"},
+		{typeName: "OPEN" + "SSH PRIVATE KEY", body: "private test two"},
+	}
+	var content bytes.Buffer
+	for _, block := range blocks {
+		content.Write(encodePEMForInventoryTest(block.typeName, []byte(block.body)))
+	}
+	artifact := writeInventoryArtifact(t, root, "x.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 3 {
+		t.Fatalf("assets = %d, want three recognized key blocks", len(inventory.Assets))
+	}
+	var publicKey *model.CryptoAsset
+	for index := range inventory.Assets {
+		asset := &inventory.Assets[index]
+		if asset.Kind == model.CryptoAssetPublicKey && asset.Key != nil && asset.Key.Type == "OpenSSH" {
+			publicKey = asset
+			break
+		}
+	}
+	if publicKey == nil {
+		t.Fatal("OpenSSH public-key block was not represented")
+	}
+	if !strings.HasSuffix(publicKey.Ref, "#4") {
+		t.Errorf("public-key reference = %q, want block number 4", publicKey.Ref)
+	}
+	if len(publicKey.Occurrences) != 1 || publicKey.Occurrences[0].Path != "x.pem" || publicKey.Occurrences[0].Line != 10 {
+		t.Errorf("public-key occurrence = %+v, want x.pem line 10", publicKey.Occurrences)
+	}
+}
+
 func TestInventory_TwoCertsSameKey_OnePublicKeyComponent(t *testing.T) {
 	root := t.TempDir()
 	key := cbomtest.GenECDSA(t, elliptic.P256())
@@ -334,24 +420,57 @@ func TestInventory_TwoCertsSameKey_OnePublicKeyComponent(t *testing.T) {
 func TestInventory_ShuffledArtifactOrder_SameResult(t *testing.T) {
 	root := t.TempDir()
 	_, _, certificateDER := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	var caBundle bytes.Buffer
+	for range 5 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		caBundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", der))
+	}
 	artifacts := []model.Artifact{
 		writeInventoryArtifact(t, root, "a.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", certificateDER), "text/plain"),
 		writeInventoryArtifact(t, root, "b.der", certificateDER, "application/octet-stream"),
 		writeInventoryArtifact(t, root, "notes.txt", []byte("no crypto objects"), "text/plain"),
+		writeInventoryArtifact(t, root, "z-roots.pem", caBundle.Bytes(), "text/plain"),
+		writeInventoryArtifact(t, root, "a-roots.pem", append([]byte("root bundle\n"), caBundle.Bytes()...), "text/plain"),
+		writeInventoryArtifact(t, root, "one.key", append(
+			encodePEMForInventoryTest("UNSUPPORTED "+"TEST BLOCK", []byte("unused test block")),
+			encodePEMForInventoryTest("OPEN"+"SSH PRIVATE KEY", []byte("private test one"))...), "text/plain"),
+		writeInventoryArtifact(t, root, "two.key", encodePEMForInventoryTest("OPEN"+"SSH PRIVATE KEY", []byte("private test two")), "text/plain"),
+		writeInventoryArtifact(t, root, "container.p12", []byte("not read"), "application/octet-stream"),
 	}
-	left := inventoryForTest(t, root, artifacts)
-	shuffled := []model.Artifact{artifacts[2], artifacts[0], artifacts[1]}
-	right := inventoryForTest(t, root, shuffled)
-	leftJSON, err := json.Marshal(left)
-	if err != nil {
-		t.Fatalf("marshal first inventory: %v", err)
+	expectedBundleFileSHA := artifacts[4].SHA256
+	var baseline []byte
+	orders := [][]model.Artifact{
+		append([]model.Artifact(nil), artifacts...),
+		{artifacts[7], artifacts[5], artifacts[4], artifacts[2], artifacts[6], artifacts[0], artifacts[3], artifacts[1]},
+		{artifacts[3], artifacts[6], artifacts[1], artifacts[5], artifacts[0], artifacts[7], artifacts[2], artifacts[4]},
 	}
-	rightJSON, err := json.Marshal(right)
-	if err != nil {
-		t.Fatalf("marshal second inventory: %v", err)
-	}
-	if !bytes.Equal(leftJSON, rightJSON) {
-		t.Fatal("inventory changed when artifact order changed")
+	for index, order := range orders {
+		inventory := inventoryForTest(t, root, order)
+		bundle := assetByKind(t, inventory, model.CryptoAssetCertificateBundle)
+		if bundle.Bundle == nil || bundle.Bundle.FileSHA256 != expectedBundleFileSHA || len(bundle.Occurrences) != 2 ||
+			bundle.Occurrences[0] != (model.Occurrence{Path: "a-roots.pem"}) || bundle.Occurrences[1] != (model.Occurrence{Path: "z-roots.pem"}) {
+			t.Fatalf("bundle file digest = %+v, want digest from a-roots.pem", bundle.Bundle)
+		}
+		unfingerprinted := 0
+		for _, asset := range inventory.Assets {
+			if asset.Fingerprint.Value == "" {
+				unfingerprinted++
+			}
+		}
+		if unfingerprinted != 3 {
+			t.Fatalf("unfingerprinted assets = %d, want two key blocks and one container", unfingerprinted)
+		}
+		encoded, err := json.Marshal(inventory)
+		if err != nil {
+			t.Fatalf("marshal inventory %d: %v", index, err)
+		}
+		if index == 0 {
+			baseline = encoded
+			continue
+		}
+		if !bytes.Equal(baseline, encoded) {
+			t.Fatalf("inventory changed for artifact walk order %d", index)
+		}
 	}
 }
 
@@ -371,7 +490,24 @@ func inventoryForTest(t *testing.T, root string, artifacts []model.Artifact) *mo
 	if err != nil {
 		t.Fatalf("Inventory() error = %v", err)
 	}
+	assertUniqueRefs(t, inventory)
 	return inventory
+}
+
+func assertUniqueRefs(t *testing.T, inventory *model.CryptoInventory) {
+	t.Helper()
+	refs := make(map[string]struct{}, len(inventory.Assets))
+	for _, asset := range inventory.Assets {
+		if asset.Ref == "" {
+			t.Errorf("%q asset has an empty bom-ref", asset.Kind)
+			continue
+		}
+		if _, exists := refs[asset.Ref]; exists {
+			t.Errorf("inventory has duplicate bom-ref %q", asset.Ref)
+			continue
+		}
+		refs[asset.Ref] = struct{}{}
+	}
 }
 
 func writeInventoryArtifact(t *testing.T, root, relPath string, content []byte, mime string) model.Artifact {

@@ -52,9 +52,9 @@ func TestEvaluateBundle_DeprecatedMemberRaisesSeverity(t *testing.T) {
 	cat := loadCatalogueForTest(t)
 	members := makeBundleMembers(5, cat)
 	members[0].Algorithm = cat.RSA(1024)
-	_, severity, accepted := evaluateBundle(members, false, BundleSettings{MinCertificates: 5, MinCAFraction: 0.8}, cat, config.DefaultConfig().CBOM.Severities)
-	if !accepted || severity != model.SeverityHigh {
-		t.Fatalf("bundle severity = %q, accepted = %t, want high and accepted", severity, accepted)
+	info, severity, accepted := evaluateBundle(members, false, BundleSettings{MinCertificates: 5, MinCAFraction: 0.8}, cat, config.DefaultConfig().CBOM.Severities)
+	if !accepted || severity != model.SeverityHigh || info.DeprecatedMembers != 1 {
+		t.Fatalf("bundle summary = %+v, severity = %q, accepted = %t, want one deprecated member and high severity", info, severity, accepted)
 	}
 }
 

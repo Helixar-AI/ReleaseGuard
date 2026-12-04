@@ -33,6 +33,17 @@ type inventoryAsset struct {
 	blockIndex int
 }
 
+type inventoryFileAsset struct {
+	asset             model.CryptoAsset
+	blockIndex        int
+	includeOccurrence bool
+}
+
+type inventoryFileResult struct {
+	assets  []inventoryFileAsset
+	skipped []model.SkippedFileReason
+}
+
 func Inventory(root string, artifacts []model.Artifact, cfg *config.Config, cat *Catalogue) (*model.CryptoInventory, error) {
 	if cfg == nil {
 		return nil, errors.New("CBOM configuration is required")
@@ -55,31 +66,29 @@ func Inventory(root string, artifacts []model.Artifact, cfg *config.Config, cat 
 	}
 
 	maxSize := int64(cfg.CBOM.MaxFileSizeMB) * (1 << 20)
-	ordered := append([]model.Artifact(nil), artifacts...)
-	sort.Slice(ordered, func(i, j int) bool {
-		if ordered[i].Path != ordered[j].Path {
-			return ordered[i].Path < ordered[j].Path
-		}
-		if ordered[i].SHA256 != ordered[j].SHA256 {
-			return ordered[i].SHA256 < ordered[j].SHA256
-		}
-		if ordered[i].Size != ordered[j].Size {
-			return ordered[i].Size < ordered[j].Size
-		}
-		return ordered[i].MIME < ordered[j].MIME
-	})
-
-	entries := make([]inventoryAsset, 0, len(ordered))
+	entries := make([]inventoryAsset, 0, len(artifacts))
 	assetByFingerprint := make(map[string]int)
 	var skipped []model.SkippedFile
-	for _, artifact := range ordered {
+	recordFileResult := func(path string, result inventoryFileResult) {
+		for _, reason := range result.skipped {
+			skipped = append(skipped, model.SkippedFile{Path: path, Reason: reason})
+		}
+		for _, item := range result.assets {
+			addInventoryAsset(&entries, assetByFingerprint, item.asset, path, item.blockIndex, item.includeOccurrence)
+		}
+	}
+	for _, artifact := range artifacts {
 		if artifact.Kind != "" && artifact.Kind != "file" {
 			continue
 		}
 		extension := strings.ToLower(filepath.Ext(artifact.Path))
 		if isContainerExtension(extension) {
-			asset := containerAsset(extension, artifact.Path, cat, cfg.CBOM.Severities)
-			addInventoryAsset(&entries, assetByFingerprint, asset, artifact.Path, 0, true)
+			fileResult, panicked := safelyInventoryFile(nil, false, extension, artifact.Path, artifact.SHA256, cat, cfg.CBOM.Severities)
+			if panicked {
+				skipped = append(skipped, model.SkippedFile{Path: artifact.Path, Reason: model.SkippedFileReasonParserPanic})
+				continue
+			}
+			recordFileResult(artifact.Path, fileResult)
 			continue
 		}
 		if artifact.Size > maxSize {
@@ -110,39 +119,12 @@ func Inventory(root string, artifacts []model.Artifact, cfg *config.Config, cat 
 			continue
 		}
 
-		parsed, panicked := safelyParseFile(data, collect.IsText(artifact.MIME), extension)
+		fileResult, panicked := safelyInventoryFile(data, collect.IsText(artifact.MIME), extension, artifact.Path, artifact.SHA256, cat, cfg.CBOM.Severities)
 		if panicked {
 			skipped = append(skipped, model.SkippedFile{Path: artifact.Path, Reason: model.SkippedFileReasonParserPanic})
 			continue
 		}
-		if parsed.limit != "" {
-			skipped = append(skipped, model.SkippedFile{Path: artifact.Path, Reason: skippedReason(parsed.limit)})
-		}
-
-		if bundle, ok := pemBundleAsset(data, parsed, artifact.SHA256, artifact.Path, cat, cfg.CBOM.Severities); ok {
-			addInventoryAsset(&entries, assetByFingerprint, bundle, artifact.Path, 0, true)
-			continue
-		}
-		if parsed.notRecognized {
-			skipped = append(skipped, model.SkippedFile{Path: artifact.Path, Reason: model.SkippedFileReasonNotRecognised})
-		}
-		for index, object := range parsed.objects {
-			if object.Kind == "" {
-				continue
-			}
-			blockIndex := index + 1
-			if index < len(parsed.blockIndexes) && parsed.blockIndexes[index] > 0 {
-				blockIndex = parsed.blockIndexes[index]
-			}
-			asset, descriptor := assetFromParsed(object, cat, cfg.CBOM.Severities)
-			occurrence := model.Occurrence{Path: artifact.Path, Line: object.Line}
-			asset.Occurrences = []model.Occurrence{occurrence}
-			addInventoryAsset(&entries, assetByFingerprint, asset, artifact.Path, blockIndex, true)
-			if object.Kind == model.CryptoAssetCertificate && object.Certificate != nil && object.Certificate.SPKIFingerprint != "" {
-				derived := derivedPublicKeyAsset(object, descriptor, cat, cfg.CBOM.Severities)
-				addInventoryAsset(&entries, assetByFingerprint, derived, artifact.Path, blockIndex, false)
-			}
-		}
+		recordFileResult(artifact.Path, fileResult)
 	}
 
 	for index := range entries {
@@ -264,7 +246,7 @@ func parsedPEMBlockKind(typeName string) model.CryptoAssetKind {
 	switch typeName {
 	case "CERTIFICATE", "TRUSTED CERTIFICATE":
 		return model.CryptoAssetCertificate
-	case "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK":
+	case "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK":
 		return model.CryptoAssetPrivateKey
 	case "PUBLIC KEY", "RSA PUBLIC KEY", "PGP PUBLIC KEY BLOCK":
 		return model.CryptoAssetPublicKey
@@ -272,20 +254,58 @@ func parsedPEMBlockKind(typeName string) model.CryptoAssetKind {
 		return model.CryptoAssetParameters
 	default:
 		if strings.Contains(typeName, "OPENSSH") && strings.Contains(typeName, "KEY") {
+			if strings.Contains(typeName, "PUBLIC") {
+				return model.CryptoAssetPublicKey
+			}
 			return model.CryptoAssetPrivateKey
 		}
 		return ""
 	}
 }
 
-func safelyParseFile(data []byte, isText bool, extension string) (result parseResult, panicked bool) {
+func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 string, cat *Catalogue, severities config.CBOMSeverities) (result inventoryFileResult, panicked bool) {
 	defer func() {
 		if recover() != nil {
-			result = parseResult{}
+			result = inventoryFileResult{}
 			panicked = true
 		}
 	}()
-	result = parseFile(data, isText, extension)
+	if isContainerExtension(extension) {
+		asset := containerAsset(extension, path, cat, severities)
+		result.assets = append(result.assets, inventoryFileAsset{asset: asset, includeOccurrence: true})
+		return result, false
+	}
+	parsed := parseFile(data, isText, extension)
+	if parsed.limit != "" {
+		result.skipped = append(result.skipped, skippedReason(parsed.limit))
+	}
+	if bundle, ok := pemBundleAsset(data, parsed, fileSHA256, path, cat, severities); ok {
+		result.assets = append(result.assets, inventoryFileAsset{asset: bundle, includeOccurrence: true})
+		return result, false
+	}
+	if parsed.notRecognized {
+		result.skipped = append(result.skipped, model.SkippedFileReasonNotRecognised)
+	}
+	for index, object := range parsed.objects {
+		if object.Kind == "" {
+			continue
+		}
+		blockIndex := 0
+		if index < len(parsed.blockIndexes) {
+			blockIndex = parsed.blockIndexes[index]
+		}
+		asset, descriptor := assetFromParsed(object, cat, severities)
+		asset.Occurrences = []model.Occurrence{{Path: path, Line: object.Line}}
+		result.assets = append(result.assets, inventoryFileAsset{
+			asset: asset, blockIndex: blockIndex, includeOccurrence: true,
+		})
+		if object.Kind == model.CryptoAssetCertificate && object.Certificate != nil && object.Certificate.SPKIFingerprint != "" {
+			derived := derivedPublicKeyAsset(object, descriptor, cat, severities)
+			result.assets = append(result.assets, inventoryFileAsset{
+				asset: derived, blockIndex: blockIndex,
+			})
+		}
+	}
 	return result, false
 }
 
@@ -504,8 +524,21 @@ func addInventoryAsset(entries *[]inventoryAsset, indexed map[string]int, asset 
 	if asset.Fingerprint.Value != "" {
 		assetKey = string(asset.Kind) + "\x00" + string(asset.Fingerprint.Scheme) + "\x00" + asset.Fingerprint.Value
 		if existing, ok := indexed[assetKey]; ok {
+			entry := &(*entries)[existing]
+			occurrences := entry.asset.Occurrences
 			if includeOccurrence {
-				(*entries)[existing].asset.Occurrences = append((*entries)[existing].asset.Occurrences, asset.Occurrences...)
+				occurrences = append(occurrences, asset.Occurrences...)
+			}
+			preferAsset := path < entry.refPath
+			if path == entry.refPath && entry.asset.Bundle != nil && asset.Bundle != nil {
+				preferAsset = asset.Bundle.FileSHA256 < entry.asset.Bundle.FileSHA256
+			}
+			if preferAsset {
+				asset.Occurrences = occurrences
+				entry.asset = asset
+				entry.refPath = path
+			} else {
+				entry.asset.Occurrences = occurrences
 			}
 			return
 		}
@@ -541,7 +574,19 @@ func assetLess(left, right model.CryptoAsset) bool {
 	if left.Fingerprint.Value != right.Fingerprint.Value {
 		return left.Fingerprint.Value < right.Fingerprint.Value
 	}
-	return left.Ref < right.Ref
+	if left.Ref != right.Ref {
+		return left.Ref < right.Ref
+	}
+	for index := 0; index < len(left.Occurrences) && index < len(right.Occurrences); index++ {
+		leftOccurrence, rightOccurrence := left.Occurrences[index], right.Occurrences[index]
+		if leftOccurrence.Path != rightOccurrence.Path {
+			return leftOccurrence.Path < rightOccurrence.Path
+		}
+		if leftOccurrence.Line != rightOccurrence.Line {
+			return leftOccurrence.Line < rightOccurrence.Line
+		}
+	}
+	return len(left.Occurrences) < len(right.Occurrences)
 }
 
 func appendUniqueNote(notes []model.CryptoNoteCode, note model.CryptoNoteCode) []model.CryptoNoteCode {

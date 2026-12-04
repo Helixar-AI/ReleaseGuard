@@ -21,6 +21,7 @@ type bundleMember struct {
 	IsCA         bool
 	V1SelfSigned bool
 	SelfSigned   bool
+	KeyUsage     x509.KeyUsage
 	Algorithm    model.AlgorithmDescriptor
 	SigHash      string
 	NotAfter     time.Time
@@ -45,7 +46,8 @@ func evaluateBundle(members []bundleMember, hasPrivateKey bool, settings BundleS
 			} else {
 				disqualified = true
 			}
-			classification := Classify(model.CryptoAssetCertificate, member.Algorithm, model.CryptoUsageSignature, member.SigHash, member.SelfSigned, cat, severities)
+			usage := UsageFromCertificate(member.KeyUsage, member.Algorithm.Family)
+			classification := Classify(model.CryptoAssetCertificate, member.Algorithm, usage, member.SigHash, member.SelfSigned, cat, severities)
 			className = string(classification.Class)
 			if member.Algorithm.Name != "" {
 				algorithmName = member.Algorithm.Name
@@ -82,6 +84,10 @@ func pemBundleAsset(data []byte, parsed parseResult, fileSHA256, path string, ca
 	if parsed.limit == "block-limit" {
 		return model.CryptoAsset{}, false
 	}
+	certificateBlockCount, complete := countPEMCertificateBlocks(data)
+	if !complete || certificateBlockCount < cat.Bundle().MinCertificates {
+		return model.CryptoAsset{}, false
+	}
 	members, hasPrivateKey, complete := bundleMembersFromPEM(data, parsed.objects, cat)
 	if !complete {
 		return model.CryptoAsset{}, false
@@ -115,14 +121,9 @@ func pemBundleAsset(data []byte, parsed parseResult, fileSHA256, path string, ca
 }
 
 func bundleMembersFromPEM(data []byte, parsed []Parsed, cat *Catalogue) ([]bundleMember, bool, bool) {
-	pemData := data
-	firstBlock, _ := pem.Decode(pemData)
-	if firstBlock == nil {
-		if !hasEscapedPEM(data) {
-			return nil, false, true
-		}
-		decoded, beginOffsets := unescapeNewlines(data)
-		pemData, _ = ensurePEMLineBoundaries(decoded, beginOffsets)
+	pemData, valid := bundlePEMData(data)
+	if !valid {
+		return nil, false, true
 	}
 
 	parsedCertificates := make(map[string][]int)
@@ -150,7 +151,7 @@ func bundleMembersFromPEM(data []byte, parsed []Parsed, cat *Catalogue) ([]bundl
 			return nil, hasPrivateKey, false
 		}
 		typeName := strings.ToUpper(strings.TrimSpace(block.Type))
-		if privateKeyPEMType(typeName) {
+		if strings.Contains(typeName, "PRIVATE KEY") {
 			hasPrivateKey = true
 		}
 		if typeName == "CERTIFICATE" || typeName == "TRUSTED CERTIFICATE" {
@@ -159,6 +160,49 @@ func bundleMembersFromPEM(data []byte, parsed []Parsed, cat *Catalogue) ([]bundl
 		remaining = rest
 	}
 	return members, hasPrivateKey, true
+}
+
+func countPEMCertificateBlocks(data []byte) (int, bool) {
+	pemData, valid := bundlePEMData(data)
+	if !valid {
+		return 0, true
+	}
+	count := 0
+	remaining := pemData
+	blockCount := 0
+	for len(remaining) > 0 {
+		block, rest := pem.Decode(remaining)
+		if block == nil {
+			break
+		}
+		consumed := len(remaining) - len(rest)
+		if consumed <= 0 {
+			break
+		}
+		blockCount++
+		if blockCount > maxPEMBlocks {
+			return count, false
+		}
+		typeName := strings.ToUpper(strings.TrimSpace(block.Type))
+		if typeName == "CERTIFICATE" || typeName == "TRUSTED CERTIFICATE" {
+			count++
+		}
+		remaining = rest
+	}
+	return count, true
+}
+
+func bundlePEMData(data []byte) ([]byte, bool) {
+	firstBlock, _ := pem.Decode(data)
+	if firstBlock != nil {
+		return data, true
+	}
+	if !hasEscapedPEM(data) {
+		return nil, false
+	}
+	decoded, beginOffsets := unescapeNewlines(data)
+	pemData, _ := ensurePEMLineBoundaries(decoded, beginOffsets)
+	return pemData, true
 }
 
 func bundleMemberFromBlock(block *pem.Block, parsed []Parsed, parsedCertificates map[string][]int, used map[int]bool, cat *Catalogue) bundleMember {
@@ -189,12 +233,13 @@ func bundleMemberFromBlock(block *pem.Block, parsed []Parsed, parsedCertificates
 	if err != nil {
 		return bundleMember{Digest: digest}
 	}
-	selfSigned := object.Certificate != nil && object.Certificate.SelfSigned
+	issuerEqualsSubject := bytes.Equal(certificate.RawIssuer, certificate.RawSubject)
 	return bundleMember{
 		Parsed:       true,
 		IsCA:         certificate.BasicConstraintsValid && certificate.IsCA,
-		V1SelfSigned: certificate.Version == 1 && selfSigned,
-		SelfSigned:   selfSigned,
+		V1SelfSigned: certificate.Version == 1 && issuerEqualsSubject,
+		SelfSigned:   issuerEqualsSubject,
+		KeyUsage:     certificate.KeyUsage,
 		Algorithm:    resolvedDescriptor(object, cat),
 		SigHash:      object.SigHash,
 		NotAfter:     certificate.NotAfter,
