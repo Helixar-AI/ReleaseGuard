@@ -165,7 +165,11 @@ func makeIssueLeakFixture(t *testing.T) issueLeakFixture {
 	writeIssueLeakFile(t, root, "p256-sec1.pem", ecPEM)
 	fixture.markerEvidenceByPath["p256-sec1.pem"] = issueMarkerEvidence(ecType)
 	privateDER = append(privateDER, ecSEC1DER)
-	privateNumbers = append(privateNumbers, ecKey.D.Bytes())
+	ecScalar, err := ecKey.Bytes()
+	if err != nil {
+		t.Fatalf("encode generated EC private scalar: %v", err)
+	}
+	privateNumbers = append(privateNumbers, ecScalar, bytes.TrimLeft(ecScalar, "\x00"))
 	privatePEMBlocks = append(privatePEMBlocks, ecPEM)
 
 	ecPKCS8DER, err := x509.MarshalPKCS8PrivateKey(ecKey)

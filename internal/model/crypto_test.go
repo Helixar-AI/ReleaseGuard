@@ -116,7 +116,7 @@ func forbiddenModelFieldPath(typ reflect.Type, path string, seen map[reflect.Typ
 			return path
 		}
 		return forbiddenModelFieldPath(typ.Elem(), path+"[]", seen)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		return forbiddenModelFieldPath(typ.Elem(), path, seen)
 	case reflect.Map, reflect.Interface:
 		return path

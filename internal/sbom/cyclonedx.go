@@ -94,7 +94,7 @@ func normaliseNPMComponent(component model.SBOMComponent) model.SBOMComponent {
 		component.Name = displayName
 	} else if index := strings.LastIndex(component.Name, "/node_modules/"); index >= 0 {
 		component.Name = component.Name[index+len("/node_modules/"):]
-	} else if strings.HasPrefix(component.Name, "node_modules/") {
+	} else {
 		component.Name = strings.TrimPrefix(component.Name, "node_modules/")
 	}
 

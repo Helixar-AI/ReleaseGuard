@@ -16,7 +16,7 @@ import (
 
 const (
 	usageAny     model.CryptoUsage = "any"
-	severityPass                   = "pass"
+	severityPass string            = "pass"
 )
 
 const (

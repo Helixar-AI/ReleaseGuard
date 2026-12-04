@@ -239,7 +239,11 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 	ecSEC1PEM := encodePrivatePEM(t, ecSEC1Type, ecSEC1DER)
 	registerPrivateKeyFixture(t, &fixture, keyFixtureMaterial{path: "p256-sec1.pem", blockType: ecSEC1Type, pemBytes: ecSEC1PEM})
 	privateDER = append(privateDER, ecSEC1DER)
-	privateNumbers = append(privateNumbers, ecKey.D.Bytes())
+	ecScalar, err := ecKey.Bytes()
+	if err != nil {
+		t.Fatalf("encode generated EC private scalar: %v", err)
+	}
+	privateNumbers = append(privateNumbers, ecScalar, bytes.TrimLeft(ecScalar, "\x00"))
 	privatePEMBlocks = append(privatePEMBlocks, ecSEC1PEM)
 
 	ecPKCS8DER, err := x509.MarshalPKCS8PrivateKey(ecKey)
