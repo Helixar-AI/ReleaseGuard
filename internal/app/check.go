@@ -14,15 +14,28 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/scan"
 )
 
-// Check runs the full scanner pipeline and policy evaluation against path.
-func Check(path, format, out, configPath string) error {
+// CheckOptions configures a check run.
+type CheckOptions struct {
+	Path, Format, Out, ConfigPath string
+	CBOM                          *bool
+	CBOMOut                       string
+}
+
+// CheckOutcome contains the policy decision from a check run.
+type CheckOutcome struct {
+	Policy model.PolicyOutcome
+}
+
+// Check runs the full scanner pipeline and policy evaluation against opts.Path.
+func Check(opts CheckOptions) (CheckOutcome, error) {
+	path, format, out, configPath := opts.Path, opts.Format, opts.Out, opts.ConfigPath
 	cfg, err := config.Load(configPath)
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
+		return CheckOutcome{}, fmt.Errorf("loading config: %w", err)
 	}
 
 	if err := config.EnsureEvidenceDir(cfg.Output.Directory); err != nil {
-		return err
+		return CheckOutcome{}, err
 	}
 
 	fmt.Printf("releaseguard check %s\n\n", path)
@@ -33,7 +46,7 @@ func Check(path, format, out, configPath string) error {
 	walker.ExcludeGlobs = cfg.Scanning.ExcludePaths
 	artifacts, err := walker.Walk(path)
 	if err != nil {
-		return fmt.Errorf("collecting artifacts: %w", err)
+		return CheckOutcome{}, fmt.Errorf("collecting artifacts: %w", err)
 	}
 	fmt.Printf("  Found %d files\n", len(artifacts))
 
@@ -53,7 +66,7 @@ func Check(path, format, out, configPath string) error {
 	pipeline := scan.NewPipeline(cfg)
 	findings, err := pipeline.Run(path, artifacts, cfg)
 	if err != nil {
-		return fmt.Errorf("scanning: %w", err)
+		return CheckOutcome{}, fmt.Errorf("scanning: %w", err)
 	}
 	fmt.Printf("  Found %d findings\n", len(findings))
 
@@ -75,7 +88,7 @@ func Check(path, format, out, configPath string) error {
 	// Report
 	reporter := report.NewReporter(format, out)
 	if err := reporter.Write(scanResult); err != nil {
-		return fmt.Errorf("writing report: %w", err)
+		return CheckOutcome{}, fmt.Errorf("writing report: %w", err)
 	}
 
 	// Create GitHub issue for critical findings if enabled
@@ -83,18 +96,15 @@ func Check(path, format, out, configPath string) error {
 		createGitHubIssue(cfg, findings, scanResult)
 	}
 
-	// Exit code
 	if result.Result == model.OutcomeFail {
 		fmt.Fprintln(os.Stderr, "\nPolicy FAILED. Fix findings or update policy before releasing.")
-		os.Exit(1)
-	}
-	if result.Result == model.OutcomeWarn {
+	} else if result.Result == model.OutcomeWarn {
 		fmt.Println("\nPolicy PASSED with warnings.")
 	} else {
 		fmt.Println("\nPolicy PASSED.")
 	}
 
-	return nil
+	return CheckOutcome{Policy: result.Result}, nil
 }
 
 // createGitHubIssue attempts to create a GitHub issue for critical findings.

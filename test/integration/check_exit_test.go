@@ -43,6 +43,9 @@ func TestCLI_Check_ExitCodeAndStreams(t *testing.T) {
 			if tt.wantStderr != "" && !strings.Contains(stderr, tt.wantStderr) {
 				t.Errorf("stderr does not contain %q:\n%s", tt.wantStderr, stderr)
 			}
+			if tt.wantStderr != "" && strings.Contains(stdout, "Policy PASSED") {
+				t.Errorf("stdout contains a pass message after policy failure:\n%s", stdout)
+			}
 		})
 	}
 }

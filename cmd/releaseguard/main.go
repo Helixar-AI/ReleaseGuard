@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Helixar-AI/ReleaseGuard/internal/app"
+	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
 var (
@@ -24,6 +25,7 @@ func main() {
 }
 
 func newRootCmd() *cobra.Command {
+	app.Version = version
 	root := &cobra.Command{
 		Use:   "releaseguard",
 		Short: "The artifact policy engine for dist/ and release/ outputs",
@@ -92,7 +94,19 @@ func newCheckCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, _ := cmd.Flags().GetString("format")
 			out, _ := cmd.Flags().GetString("out")
-			return app.Check(args[0], format, out, cfgFile)
+			outcome, err := app.Check(app.CheckOptions{
+				Path:       args[0],
+				Format:     format,
+				Out:        out,
+				ConfigPath: cfgFile,
+			})
+			if err != nil {
+				return err
+			}
+			if outcome.Policy == model.OutcomeFail {
+				os.Exit(1)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().String("format", "cli", "output format: cli, json, sarif, markdown, html")
