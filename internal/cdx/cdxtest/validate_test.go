@@ -1,9 +1,20 @@
 package cdxtest
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
 
 func TestValidate_RejectsDocumentWithoutBomFormat(t *testing.T) {
-	if err := Validate(t, []byte(`{"specVersion":"1.6"}`)); err == nil {
-		t.Fatal("Validate() error = nil, want a schema validation error")
+	err := validate([]byte(`{"specVersion":"1.6"}`))
+	var validationError *jsonschema.ValidationError
+	if !errors.As(err, &validationError) {
+		t.Fatalf("validate() error = %v, want *jsonschema.ValidationError", err)
+	}
+	if !strings.Contains(validationError.Error(), "bomFormat") {
+		t.Fatalf("validation error = %v, want message naming bomFormat", validationError)
 	}
 }

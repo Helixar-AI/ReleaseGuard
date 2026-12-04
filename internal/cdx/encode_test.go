@@ -21,8 +21,24 @@ func TestEncode_ValidatesAgainstCycloneDX16Schema(t *testing.T) {
 	bom.Components = &components
 
 	doc := encodeTestBOM(t, bom, Meta{ToolVersion: "1.2.3", ProjectName: "releaseguard"})
-	if err := cdxtest.Validate(t, doc); err != nil {
-		t.Fatalf("Validate() error = %v", err)
+	cdxtest.Validate(t, doc)
+
+	var fields struct {
+		Schema      string `json:"$schema"`
+		SpecVersion string `json:"specVersion"`
+		Version     int    `json:"version"`
+	}
+	if err := json.Unmarshal(doc, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.Schema != "http://cyclonedx.org/schema/bom-1.6.schema.json" {
+		t.Errorf("$schema = %q, want CycloneDX 1.6 schema URL", fields.Schema)
+	}
+	if fields.SpecVersion != "1.6" {
+		t.Errorf("specVersion = %q, want 1.6", fields.SpecVersion)
+	}
+	if fields.Version != 1 {
+		t.Errorf("version = %d, want 1", fields.Version)
 	}
 }
 
@@ -88,18 +104,12 @@ func TestEncode_KeepsNISTLevelZero(t *testing.T) {
 }
 
 func TestEncode_TwoCallsByteIdentical(t *testing.T) {
-	bom := testBOM()
-	components := []cyclonedx.Component{
-		{BOMRef: "z", Type: cyclonedx.ComponentTypeLibrary, Name: "z"},
-		{BOMRef: "a", Type: cyclonedx.ComponentTypeLibrary, Name: "a"},
-	}
-	bom.Components = &components
 	meta := Meta{ToolVersion: "1.2.3", ProjectName: "releaseguard"}
 
-	first := encodeTestBOM(t, bom, meta)
-	second := encodeTestBOM(t, bom, meta)
+	first := encodeTestBOM(t, deterministicTestBOM(false), meta)
+	second := encodeTestBOM(t, deterministicTestBOM(true), meta)
 	if !bytes.Equal(first, second) {
-		t.Fatalf("consecutive encodes differ:\n%s\n%s", first, second)
+		t.Fatal("equivalent BOMs encoded differently")
 	}
 }
 
@@ -211,6 +221,17 @@ func TestEncode_NoTimestampWhenEpochUnset(t *testing.T) {
 	}
 }
 
+func TestEncode_OmitsMetadataWhenEpochUnset(t *testing.T) {
+	bom := cyclonedx.NewBOM()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(encodeTestBOM(t, bom, Meta{}), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := doc["metadata"]; exists {
+		t.Fatalf("metadata is present without metadata input or source date epoch: %s", doc["metadata"])
+	}
+}
+
 func TestEncode_TimestampFromSourceDateEpoch(t *testing.T) {
 	epoch := int64(1700000000)
 	bom := testBOM()
@@ -287,6 +308,68 @@ func testBOM() *cyclonedx.BOM {
 	return bom
 }
 
+func deterministicTestBOM(reverse bool) *cyclonedx.BOM {
+	bom := testBOM()
+	componentA := cyclonedx.Component{
+		BOMRef:     "component/a",
+		Type:       cyclonedx.ComponentTypeLibrary,
+		Name:       "a",
+		Properties: testProperties(reverse),
+	}
+	componentZ := cyclonedx.Component{
+		BOMRef:     "component/z",
+		Type:       cyclonedx.ComponentTypeLibrary,
+		Name:       "z",
+		Properties: testProperties(!reverse),
+	}
+	components := []cyclonedx.Component{componentA, componentZ}
+	if reverse {
+		components[0], components[1] = components[1], components[0]
+	}
+	bom.Components = &components
+
+	properties := []cyclonedx.Property{{Name: "alpha", Value: "one"}, {Name: "zeta", Value: "two"}}
+	if reverse {
+		properties[0], properties[1] = properties[1], properties[0]
+	}
+	bom.Properties = &properties
+
+	dependsOn := []string{"component/a", "component/z"}
+	if reverse {
+		dependsOn[0], dependsOn[1] = dependsOn[1], dependsOn[0]
+	}
+	dependencies := []cyclonedx.Dependency{
+		{Ref: "dependency/a", Dependencies: stringRefs(dependsOn...)},
+		{Ref: "dependency/z", Dependencies: stringRefs(dependsOn...)},
+	}
+	if reverse {
+		dependencies[0], dependencies[1] = dependencies[1], dependencies[0]
+	}
+	bom.Dependencies = &dependencies
+
+	assemblies := []string{"component/a", "component/z"}
+	if reverse {
+		assemblies[0], assemblies[1] = assemblies[1], assemblies[0]
+	}
+	compositions := []cyclonedx.Composition{
+		{BOMRef: "composition/a", Aggregate: cyclonedx.CompositionAggregateIncomplete, Assemblies: bomRefs(assemblies...)},
+		{BOMRef: "composition/z", Aggregate: cyclonedx.CompositionAggregateIncomplete, Assemblies: bomRefs(assemblies...)},
+	}
+	if reverse {
+		compositions[0], compositions[1] = compositions[1], compositions[0]
+	}
+	bom.Compositions = &compositions
+	return bom
+}
+
+func testProperties(reverse bool) *[]cyclonedx.Property {
+	properties := []cyclonedx.Property{{Name: "alpha", Value: "one"}, {Name: "zeta", Value: "two"}}
+	if reverse {
+		properties[0], properties[1] = properties[1], properties[0]
+	}
+	return &properties
+}
+
 func encodeTestBOM(t *testing.T, bom *cyclonedx.BOM, meta Meta) []byte {
 	t.Helper()
 	var output bytes.Buffer
@@ -297,7 +380,8 @@ func encodeTestBOM(t *testing.T, bom *cyclonedx.BOM, meta Meta) []byte {
 }
 
 func stringRefs(values ...string) *[]string {
-	return &values
+	refs := append([]string(nil), values...)
+	return &refs
 }
 
 func bomRefs(values ...string) *[]cyclonedx.BOMReference {

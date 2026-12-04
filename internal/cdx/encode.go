@@ -20,7 +20,9 @@ type Meta struct {
 	SourceDateEpoch *int64
 }
 
-// Encode writes a deterministic CycloneDX 1.6 JSON document to w.
+// Encode normalizes bom in place and writes the final CycloneDX document order
+// to w. It sorts lists, clears the serial number and an unset timestamp, and
+// sets version 1, spec version 1.6, and the 1.6 schema URL.
 func Encode(w io.Writer, bom *cyclonedx.BOM, meta Meta) error {
 	if bom == nil {
 		return fmt.Errorf("cannot encode a nil BOM")
@@ -32,12 +34,7 @@ func Encode(w io.Writer, bom *cyclonedx.BOM, meta Meta) error {
 	bom.Version = 1
 	bom.SerialNumber = ""
 
-	if bom.Metadata == nil {
-		bom.Metadata = &cyclonedx.Metadata{}
-	}
-	if meta.SourceDateEpoch == nil {
-		bom.Metadata.Timestamp = ""
-	} else {
+	if meta.SourceDateEpoch != nil {
 		if *meta.SourceDateEpoch < 0 {
 			return fmt.Errorf("SOURCE_DATE_EPOCH must be a non-negative integer")
 		}
@@ -45,19 +42,26 @@ func Encode(w io.Writer, bom *cyclonedx.BOM, meta Meta) error {
 		if timestamp.Year() > 9999 {
 			return fmt.Errorf("SOURCE_DATE_EPOCH is outside the RFC 3339 supported range")
 		}
+		if bom.Metadata == nil {
+			bom.Metadata = &cyclonedx.Metadata{}
+		}
 		bom.Metadata.Timestamp = timestamp.Format(time.RFC3339)
+	} else if bom.Metadata != nil {
+		bom.Metadata.Timestamp = ""
 	}
 
 	sortProperties(bom.Properties)
 	sortComponents(bom.Components)
 	sortDependencies(bom.Dependencies)
 	sortCompositions(bom.Compositions)
-	sortProperties(bom.Metadata.Properties)
-	if bom.Metadata.Component != nil {
-		sortComponent(bom.Metadata.Component)
-	}
-	if bom.Metadata.Tools != nil {
-		sortComponents(bom.Metadata.Tools.Components)
+	if bom.Metadata != nil {
+		sortProperties(bom.Metadata.Properties)
+		if bom.Metadata.Component != nil {
+			sortComponent(bom.Metadata.Component)
+		}
+		if bom.Metadata.Tools != nil {
+			sortComponents(bom.Metadata.Tools.Components)
+		}
 	}
 
 	encoder := cyclonedx.NewBOMEncoder(w, cyclonedx.BOMFileFormatJSON).SetPretty(true)
