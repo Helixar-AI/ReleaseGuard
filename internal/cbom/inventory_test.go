@@ -3,11 +3,14 @@ package cbom
 import (
 	"bytes"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,6 +78,70 @@ func TestInventory_CABundle_OneAssetNoMemberAssets(t *testing.T) {
 	}
 	if len(inventory.Assets[0].Occurrences) != 1 || inventory.Assets[0].Occurrences[0].Path != "roots.pem" {
 		t.Fatal("bundle occurrence does not identify its file")
+	}
+}
+
+func TestInventory_CABundleIncludesNonCertificateObjects(t *testing.T) {
+	root := t.TempDir()
+	var content bytes.Buffer
+	content.Write(encodePEMForInventoryTest("FOO", []byte("ignored")))
+	for range 12 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		content.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", der))
+	}
+	prime, err := rand.Prime(rand.Reader, 1024)
+	if err != nil {
+		t.Fatalf("generate DH prime: %v", err)
+	}
+	parametersDER, err := asn1.Marshal(struct {
+		Prime     *big.Int
+		Generator *big.Int
+	}{Prime: prime, Generator: big.NewInt(2)})
+	if err != nil {
+		t.Fatalf("marshal generated DH parameters: %v", err)
+	}
+	dhLine := 1 + bytes.Count(content.Bytes(), []byte{'\n'})
+	content.Write(encodePEMForInventoryTest("DH PARAMETERS", parametersDER))
+	publicLine := 1 + bytes.Count(content.Bytes(), []byte{'\n'})
+	content.Write(encodePEMForInventoryTest("PUBLIC "+"KEY", []byte("not a public key")))
+	content.Write(encodePEMForInventoryTest("BAR", []byte("ignored")))
+	parsedObjects, limit := ParsePEM(content.Bytes())
+	if limit != "" {
+		t.Fatalf("ParsePEM() limit = %q, want no limit", limit)
+	}
+	var dhBlock, publicBlock int
+	for _, object := range parsedObjects {
+		switch object.Kind {
+		case model.CryptoAssetParameters:
+			dhBlock = object.Block
+		case model.CryptoAssetPublicKey:
+			publicBlock = object.Block
+		}
+	}
+	if dhBlock != 14 || publicBlock != 15 {
+		t.Fatalf("non-certificate block ordinals = DH %d, public key %d; want 14 and 15", dhBlock, publicBlock)
+	}
+	artifact := writeInventoryArtifact(t, root, "roots.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 3 {
+		t.Fatalf("assets = %d, want one bundle and two non-certificate objects", len(inventory.Assets))
+	}
+	bundle := assetByKind(t, inventory, model.CryptoAssetCertificateBundle)
+	if bundle.Bundle == nil || bundle.Bundle.Count != 12 {
+		t.Fatalf("bundle summary = %+v, want 12 certificate members", bundle.Bundle)
+	}
+	parameters := assetByKind(t, inventory, model.CryptoAssetParameters)
+	if parameters.Classification.Class != model.CryptoClassDeprecated || parameters.Classification.Rule == nil ||
+		parameters.Classification.Rule.ID != "RG-CRYPTO-035" || parameters.Classification.Severity != model.SeverityHigh ||
+		len(parameters.Occurrences) != 1 || parameters.Occurrences[0].Path != "roots.pem" || parameters.Occurrences[0].Line != dhLine {
+		t.Fatalf("DH parameters asset did not retain its classification and block location")
+	}
+	publicKey := assetByKind(t, inventory, model.CryptoAssetPublicKey)
+	if publicKey.Classification.Class != model.CryptoClassUnclassified || publicKey.Classification.Rule == nil ||
+		publicKey.Classification.Rule.ID != "RG-CRYPTO-090" || publicKey.Key == nil || publicKey.Key.Format != "PKIX" ||
+		publicKey.Fingerprint.Value != "" || !strings.HasSuffix(publicKey.Ref, "#15") ||
+		len(publicKey.Occurrences) != 1 || publicKey.Occurrences[0].Path != "roots.pem" || publicKey.Occurrences[0].Line != publicLine {
+		t.Fatalf("public-key asset did not retain its classification, block reference, and location")
 	}
 }
 

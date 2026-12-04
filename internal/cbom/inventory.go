@@ -193,14 +193,24 @@ func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 s
 	}
 	if bundle, ok := pemBundleAsset(data, parsed, fileSHA256, path, cat, severities); ok {
 		result.assets = append(result.assets, inventoryFileAsset{asset: bundle, includeOccurrence: true})
+		appendParsedInventoryAssets(&result, parsed.objects, path, true, cat, severities)
 		assignOccurrenceReferenceSuffixes(path, result.assets)
 		return result, false
 	}
 	if parsed.notRecognized {
 		result.skipped = append(result.skipped, model.SkippedFileReasonNotRecognised)
 	}
-	for _, object := range parsed.objects {
+	appendParsedInventoryAssets(&result, parsed.objects, path, false, cat, severities)
+	assignOccurrenceReferenceSuffixes(path, result.assets)
+	return result, false
+}
+
+func appendParsedInventoryAssets(result *inventoryFileResult, objects []Parsed, path string, skipCertificates bool, cat *Catalogue, severities config.CBOMSeverities) {
+	for _, object := range objects {
 		if object.Kind == "" {
+			continue
+		}
+		if skipCertificates && object.Kind == model.CryptoAssetCertificate {
 			continue
 		}
 		blockIndex := object.Block
@@ -216,8 +226,6 @@ func safelyInventoryFile(data []byte, isText bool, extension, path, fileSHA256 s
 			})
 		}
 	}
-	assignOccurrenceReferenceSuffixes(path, result.assets)
-	return result, false
 }
 
 func isDERExtension(extension string) bool {
