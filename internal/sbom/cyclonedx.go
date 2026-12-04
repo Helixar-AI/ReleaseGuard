@@ -201,17 +201,37 @@ func toCycloneDXComponent(component model.SBOMComponent) (cyclonedx.Component, [
 			properties = append(properties, cyclonedx.Property{Name: "releaseguard:go:h1", Value: "h1:" + hash.Value})
 			continue
 		}
-		algorithm, ok := cyclonedxHashAlgorithm(hash.Algorithm)
-		if !ok {
-			dropped = append(dropped, hash)
-			continue
+		values := []string{hash.Value}
+		if strings.EqualFold(component.Ecosystem, "node") {
+			values = strings.Fields(hash.Value)
 		}
-		content, ok := hashContent(component.Ecosystem, algorithm, hash.Value)
-		if !ok {
+		if len(values) == 0 {
 			dropped = append(dropped, hash)
-			continue
 		}
-		hashes = append(hashes, cyclonedx.Hash{Algorithm: algorithm, Value: content})
+		for index, value := range values {
+			algorithmName := hash.Algorithm
+			contentValue := value
+			if index > 0 {
+				var ok bool
+				algorithmName, contentValue, ok = integrityHashValue(value)
+				if !ok {
+					algorithmName = hash.Algorithm
+					dropped = append(dropped, model.Hash{Algorithm: algorithmName, Value: contentValue})
+					continue
+				}
+			}
+			algorithm, ok := cyclonedxHashAlgorithm(algorithmName)
+			if !ok {
+				dropped = append(dropped, model.Hash{Algorithm: algorithmName, Value: contentValue})
+				continue
+			}
+			content, ok := hashContent(component.Ecosystem, algorithm, contentValue)
+			if !ok {
+				dropped = append(dropped, model.Hash{Algorithm: algorithmName, Value: contentValue})
+				continue
+			}
+			hashes = append(hashes, cyclonedx.Hash{Algorithm: algorithm, Value: content})
+		}
 	}
 	if len(hashes) > 0 {
 		converted.Hashes = &hashes
@@ -220,6 +240,26 @@ func toCycloneDXComponent(component model.SBOMComponent) (cyclonedx.Component, [
 		converted.Properties = &properties
 	}
 	return converted, dropped
+}
+
+func integrityHashValue(value string) (string, string, bool) {
+	firstSeparator := -1
+	for index, character := range value {
+		if character != '-' {
+			continue
+		}
+		if firstSeparator == -1 {
+			firstSeparator = index
+		}
+		algorithm := value[:index]
+		if _, ok := cyclonedxHashAlgorithm(algorithm); ok {
+			return algorithm, value[index+1:], true
+		}
+	}
+	if firstSeparator > 0 {
+		return value[:firstSeparator], value[firstSeparator+1:], true
+	}
+	return "", value, false
 }
 
 func cyclonedxHashAlgorithm(value string) (cyclonedx.HashAlgorithm, bool) {
@@ -257,13 +297,9 @@ func hashContent(ecosystem string, algorithm cyclonedx.HashAlgorithm, value stri
 	var decoded []byte
 	var err error
 	if strings.EqualFold(ecosystem, "node") {
-		values := strings.Fields(value)
-		if len(values) == 0 {
-			return "", false
-		}
-		decoded, err = base64.StdEncoding.DecodeString(values[0])
+		decoded, err = base64.StdEncoding.DecodeString(value)
 		if err != nil {
-			decoded, err = base64.RawStdEncoding.DecodeString(values[0])
+			decoded, err = base64.RawStdEncoding.DecodeString(value)
 		}
 	} else {
 		decoded, err = hex.DecodeString(value)

@@ -326,42 +326,100 @@ func TestWriteCycloneDX_MultipleIntegrityValuesKeepsValidSHA512(t *testing.T) {
 	digest := sha512.Sum512([]byte("npm-package"))
 	otherDigest := sha1.Sum([]byte("npm-package"))
 	encodedDigest := base64.StdEncoding.EncodeToString(digest[:])
-	integrity := encodedDigest + " sha1-" + base64.StdEncoding.EncodeToString(otherDigest[:])
-	var warning bytes.Buffer
-	engine := &Engine{Warn: &warning}
-	bill := &model.SBOM{
-		Components: []model.SBOMComponent{{
-			Name:       "react",
-			Version:    "18.2.0",
-			PackageURL: "pkg:npm/react@18.2.0",
-			Ecosystem:  "node",
-			Hashes:     []model.Hash{{Algorithm: "sha512", Value: integrity}},
-		}},
-		Total: 1,
+	encodedOtherDigest := base64.StdEncoding.EncodeToString(otherDigest[:])
+	malformedDigest := "%%%invalid%%%"
+	tests := []struct {
+		name               string
+		integrity          string
+		wantHashes         map[cyclonedx.HashAlgorithm]string
+		wantWarning        string
+		mustNotPrintValues []string
+	}{
+		{
+			name:      "sha512 then sha1",
+			integrity: "sha512-" + encodedDigest + " sha1-" + encodedOtherDigest,
+			wantHashes: map[cyclonedx.HashAlgorithm]string{
+				cyclonedx.HashAlgoSHA512: hex.EncodeToString(digest[:]),
+				cyclonedx.HashAlgoSHA1:   hex.EncodeToString(otherDigest[:]),
+			},
+		},
+		{
+			name:      "sha1 then sha512",
+			integrity: "sha1-" + encodedOtherDigest + " sha512-" + encodedDigest,
+			wantHashes: map[cyclonedx.HashAlgorithm]string{
+				cyclonedx.HashAlgoSHA1:   hex.EncodeToString(otherDigest[:]),
+				cyclonedx.HashAlgoSHA512: hex.EncodeToString(digest[:]),
+			},
+		},
+		{
+			name:               "malformed sha512 then valid sha512",
+			integrity:          "sha512-" + malformedDigest + " sha512-" + encodedDigest,
+			wantHashes:         map[cyclonedx.HashAlgorithm]string{cyclonedx.HashAlgoSHA512: hex.EncodeToString(digest[:])},
+			wantWarning:        `component "react" (algorithm "sha512")`,
+			mustNotPrintValues: []string{malformedDigest, encodedDigest},
+		},
 	}
-	out := filepath.Join(t.TempDir(), "bill.cdx.json")
-	if err := engine.Write(bill, "cyclonedx", out, cdx.Meta{}); err != nil {
-		t.Fatalf("Write(): %v", err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var warning bytes.Buffer
+			engine := &Engine{Warn: &warning}
+			bill := &model.SBOM{
+				Components: []model.SBOMComponent{{
+					Name:       "react",
+					Version:    "18.2.0",
+					PackageURL: "pkg:npm/react@18.2.0",
+					Ecosystem:  "node",
+					Hashes:     integrityToHashes(tt.integrity),
+				}},
+				Total: 1,
+			}
+			out := filepath.Join(t.TempDir(), "bill.cdx.json")
+			if err := engine.Write(bill, "cyclonedx", out, cdx.Meta{}); err != nil {
+				t.Fatalf("Write(): %v", err)
+			}
+			data, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatalf("ReadFile(): %v", err)
+			}
+			var document cyclonedx.BOM
+			if err := json.Unmarshal(data, &document); err != nil {
+				t.Fatalf("unmarshal document: %v", err)
+			}
+			if document.Components == nil || len(*document.Components) != 1 {
+				t.Fatal("document does not contain one component")
+			}
+			gotHashes := make(map[cyclonedx.HashAlgorithm]string)
+			if hashes := (*document.Components)[0].Hashes; hashes != nil {
+				for _, hash := range *hashes {
+					gotHashes[hash.Algorithm] = hash.Value
+				}
+			}
+			if len(gotHashes) != len(tt.wantHashes) {
+				t.Errorf("hashes = %v, want %v", gotHashes, tt.wantHashes)
+			}
+			for algorithm, content := range tt.wantHashes {
+				if gotHashes[algorithm] != content {
+					t.Errorf("hash %s = %q, want %q", algorithm, gotHashes[algorithm], content)
+				}
+			}
+			if tt.wantWarning == "" {
+				if warning.Len() != 0 {
+					t.Errorf("warning = %q, want none", warning.String())
+				}
+			} else {
+				if strings.Count(warning.String(), "\n") != 1 || !strings.Contains(warning.String(), tt.wantWarning) {
+					t.Errorf("warning = %q, want one line containing %q", warning.String(), tt.wantWarning)
+				}
+				for _, value := range tt.mustNotPrintValues {
+					if strings.Contains(warning.String(), value) {
+						t.Errorf("warning contains hash value %q", value)
+					}
+				}
+			}
+			cdxtest.Validate(t, data)
+		})
 	}
-	data, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatalf("ReadFile(): %v", err)
-	}
-	var document cyclonedx.BOM
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("unmarshal document: %v", err)
-	}
-	if document.Components == nil || len(*document.Components) != 1 {
-		t.Fatal("document does not contain one component")
-	}
-	hashes := (*document.Components)[0].Hashes
-	if hashes == nil || len(*hashes) != 1 || (*hashes)[0].Algorithm != cyclonedx.HashAlgoSHA512 || (*hashes)[0].Value != hex.EncodeToString(digest[:]) {
-		t.Errorf("hashes = %v, want the valid SHA-512 digest in hex", hashes)
-	}
-	if warning.Len() != 0 {
-		t.Errorf("warning = %q, want no warning", warning.String())
-	}
-	cdxtest.Validate(t, data)
 }
 
 func TestWriteSPDX_WarnsOnce(t *testing.T) {
