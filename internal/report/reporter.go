@@ -132,10 +132,10 @@ func writeSARIF(w io.Writer, result *model.ScanResult) error {
 				"artifactLocation": map[string]interface{}{"uri": f.Path},
 			}},
 		}
-		if result.Crypto != nil && f.RuleVersion > 0 {
+		if f.RuleVersion > 0 {
 			sr.Properties = map[string]interface{}{
 				"ruleVersion": f.RuleVersion,
-				"category":    model.CategoryCrypto,
+				"category":    f.Category,
 			}
 			if f.Evidence != "" {
 				sr.PartialFingerprints = map[string]string{

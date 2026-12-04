@@ -57,10 +57,24 @@ func TestCLI_ResultWithoutCryptoBytesUnchanged(t *testing.T) {
 		t.Fatalf("write CLI: %v", err)
 	}
 
-	const want = "Findings (1):\n" +
+	const want = "Files scanned: 3  (artifact.zip)\n\n" +
+		"Findings (1):\n" +
 		"  SEVERITY   CATEGORY     PATH                           MESSAGE\n" +
 		"  --------------------------------------------------------------------------------\n" +
 		"  HIGH       secret       config.yml                     credential detected\n" +
+		"\nPolicy result: FAIL\n"
+	if got := output.String(); got != want {
+		t.Fatalf("CLI output changed:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestCLI_NoFindingsBytesUnchanged(t *testing.T) {
+	var output bytes.Buffer
+	if err := writeCLI(&output, characterisationResult(false)); err != nil {
+		t.Fatalf("write CLI: %v", err)
+	}
+
+	const want = "Files scanned: 3  (artifact.zip)\n\nNo findings.\n" +
 		"\nPolicy result: FAIL\n"
 	if got := output.String(); got != want {
 		t.Fatalf("CLI output changed:\n got: %q\nwant: %q", got, want)
@@ -128,9 +142,36 @@ th{background:#f4f4f4}.critical{color:#c00}.high{color:#e65c00}.medium{color:#99
 	}
 }
 
+func TestHTML_NoFindingsBytesUnchanged(t *testing.T) {
+	var output bytes.Buffer
+	if err := writeHTML(&output, characterisationResult(false)); err != nil {
+		t.Fatalf("write HTML: %v", err)
+	}
+
+	const want = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>ReleaseGuard Report</title>
+<style>body{font-family:sans-serif;max-width:900px;margin:2rem auto}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:8px;text-align:left}
+th{background:#f4f4f4}.critical{color:#c00}.high{color:#e65c00}.medium{color:#997a00}.low{color:#555}
+</style></head><body>
+<h1>ReleaseGuard Scan Report</h1>
+<p><strong>Path:</strong> <code>artifact.zip</code></p>
+<p><strong>Policy:</strong> FAIL</p>
+<p>No findings.</p>
+</body></html>
+`
+	if got := output.String(); got != want {
+		t.Fatalf("HTML output changed:\n got: %q\nwant: %q", got, want)
+	}
+}
+
 func characterisationResult(withFindings bool) *model.ScanResult {
 	result := &model.ScanResult{
 		InputPath: "artifact.zip",
+		Manifest: &model.Manifest{
+			TotalFiles: 3,
+		},
 		PolicyResult: &model.PolicyResult{
 			Result: model.OutcomeFail,
 		},
