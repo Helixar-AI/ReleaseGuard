@@ -19,6 +19,8 @@ type parsedLibraryPURL struct {
 	version  string
 }
 
+type libraryVersionPatterns map[string]*regexp.Regexp
+
 var errInvalidDottedVersion = errors.New("version is not dotted numeric")
 
 // LibraryAssets creates capability assets for SBOM components named in the catalogue.
@@ -27,15 +29,8 @@ func LibraryAssets(components []model.SBOMComponent, cat *Catalogue) []model.Cry
 		return nil
 	}
 
-	classification := Classify(
-		model.CryptoAssetLibrary,
-		model.AlgorithmDescriptor{Class: model.CryptoClassNone},
-		model.CryptoUsageNotApplicable,
-		"",
-		false,
-		cat,
-		config.DefaultConfig().CBOM.Severities,
-	)
+	classification := libraryClassification(cat)
+	patterns := compileLibraryVersionPatterns(cat)
 	assets := make([]model.CryptoAsset, 0, len(components))
 	for _, component := range components {
 		purl, ok := parseLibraryPURL(component.PackageURL)
@@ -50,7 +45,7 @@ func LibraryAssets(components []model.SBOMComponent, cat *Catalogue) []model.Cry
 		if version == "" {
 			version = purl.version
 		}
-		pqCapable, provides := libraryCapabilityStatus(row, version)
+		pqCapable, provides := libraryCapabilityStatus(row, version, patterns)
 
 		evidence := "lockfile"
 		if strings.EqualFold(strings.TrimSpace(component.Ecosystem), "go") {
@@ -61,19 +56,62 @@ func LibraryAssets(components []model.SBOMComponent, cat *Catalogue) []model.Cry
 	return assets
 }
 
-func libraryCapabilityStatus(row LibraryRow, version string) (string, []string) {
-	capabilityVersion, extracted := extractLibraryVersion(row, version)
+func libraryClassification(cat *Catalogue) model.Classification {
+	return Classify(
+		model.CryptoAssetLibrary,
+		model.AlgorithmDescriptor{Class: model.CryptoClassNone},
+		model.CryptoUsageNotApplicable,
+		"",
+		false,
+		cat,
+		config.DefaultConfig().CBOM.Severities,
+	)
+}
+
+func compileLibraryVersionPatterns(cat *Catalogue) libraryVersionPatterns {
+	patterns := make(libraryVersionPatterns, len(cat.libraries))
+	for key, row := range cat.libraries {
+		if row.VersionExtract == "" {
+			continue
+		}
+		pattern, err := regexp.Compile(row.VersionExtract)
+		if err == nil {
+			patterns[key] = pattern
+		}
+	}
+	return patterns
+}
+
+func libraryCapabilityStatus(row LibraryRow, version string, patterns libraryVersionPatterns) (string, []string) {
+	capabilityVersion, extracted := extractLibraryVersion(row, version, patterns)
 	if !extracted {
 		return "no", nil
 	}
 	if _, err := parseDottedVersion(capabilityVersion); err != nil {
 		return "no", nil
 	}
-	capability, found := capabilityForDottedVersion(row, capabilityVersion)
+	lookupRow := row
+	lookupRow.VersionExtract = ""
+	capability, found := lookupRow.CapabilityForVersion(capabilityVersion)
 	if !found {
 		return "unknown", nil
 	}
 	return capability.PQCapable, append([]string(nil), capability.Provides...)
+}
+
+func extractLibraryVersion(row LibraryRow, version string, patterns libraryVersionPatterns) (string, bool) {
+	if row.VersionExtract == "" {
+		return version, version != ""
+	}
+	pattern := patterns[libraryKey(row.PURLType, row.Name)]
+	if pattern == nil {
+		return "", false
+	}
+	match := pattern.FindStringSubmatch(version)
+	if len(match) != 2 || match[1] == "" {
+		return "", false
+	}
+	return match[1], true
 }
 
 // MergeLibraries gives build information precedence over lockfile versions of the same module.
@@ -96,6 +134,7 @@ func MergeLibraries(fromLockfiles, fromBuildInfo []model.CryptoAsset) []model.Cr
 		merged = append(merged, asset)
 	}
 	merged = append(merged, fromBuildInfo...)
+	merged = collapseLibrariesByPURL(merged)
 
 	type sortableAsset struct {
 		asset model.CryptoAsset
@@ -104,8 +143,7 @@ func MergeLibraries(fromLockfiles, fromBuildInfo []model.CryptoAsset) []model.Cr
 	}
 	ordered := make([]sortableAsset, len(merged))
 	for i, asset := range merged {
-		encoded, _ := json.Marshal(asset)
-		ordered[i] = sortableAsset{asset: asset, purl: libraryAssetPURL(asset), tie: string(encoded)}
+		ordered[i] = sortableAsset{asset: asset, purl: libraryAssetPURL(asset), tie: libraryAssetTieKey(asset)}
 	}
 	sort.Slice(ordered, func(i, j int) bool {
 		if ordered[i].purl != ordered[j].purl {
@@ -117,6 +155,57 @@ func MergeLibraries(fromLockfiles, fromBuildInfo []model.CryptoAsset) []model.Cr
 		merged[i] = ordered[i].asset
 	}
 	return merged
+}
+
+func collapseLibrariesByPURL(assets []model.CryptoAsset) []model.CryptoAsset {
+	byPURL := make(map[string]model.CryptoAsset, len(assets))
+	var withoutPURL []model.CryptoAsset
+	for _, asset := range assets {
+		purl := libraryAssetPURL(asset)
+		if purl == "" {
+			withoutPURL = append(withoutPURL, asset)
+			continue
+		}
+		current, exists := byPURL[purl]
+		if !exists || preferLibraryAsset(asset, current) {
+			byPURL[purl] = asset
+		}
+	}
+	result := make([]model.CryptoAsset, 0, len(byPURL)+len(withoutPURL))
+	for _, asset := range byPURL {
+		result = append(result, asset)
+	}
+	return append(result, withoutPURL...)
+}
+
+func preferLibraryAsset(candidate, current model.CryptoAsset) bool {
+	candidatePriority := libraryEvidencePriority(candidate)
+	currentPriority := libraryEvidencePriority(current)
+	if candidatePriority != currentPriority {
+		return candidatePriority > currentPriority
+	}
+	return libraryAssetTieKey(candidate) < libraryAssetTieKey(current)
+}
+
+func libraryEvidencePriority(asset model.CryptoAsset) int {
+	if asset.Library == nil {
+		return 0
+	}
+	switch asset.Library.Evidence {
+	case "go-build-info":
+		return 3
+	case "go.sum":
+		return 2
+	case "lockfile":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func libraryAssetTieKey(asset model.CryptoAsset) string {
+	encoded, _ := json.Marshal(asset)
+	return string(encoded)
 }
 
 func makeLibraryAsset(row LibraryRow, purl, version, pqCapable string, provides []string, evidence string, detection model.CryptoDetection, classification model.Classification) model.CryptoAsset {
@@ -131,7 +220,7 @@ func makeLibraryAsset(row LibraryRow, purl, version, pqCapable string, provides 
 }
 
 func libraryPURL(row LibraryRow, version string) string {
-	return "pkg:" + row.PURLType + "/" + row.Name + "@" + version
+	return "pkg:" + row.PURLType + "/" + row.Name + "@" + url.PathEscape(version)
 }
 
 func parseLibraryPURL(value string) (parsedLibraryPURL, bool) {
@@ -154,7 +243,11 @@ func parseLibraryPURL(value string) (parsedLibraryPURL, bool) {
 	version := ""
 	versionSeparator := strings.LastIndexByte(path, '@')
 	if versionSeparator > strings.LastIndexByte(path, '/') {
-		version = path[versionSeparator+1:]
+		decodedVersion, err := url.PathUnescape(path[versionSeparator+1:])
+		if err != nil {
+			return parsedLibraryPURL{}, false
+		}
+		version = decodedVersion
 		path = path[:versionSeparator]
 	}
 	name, err := url.PathUnescape(path)
@@ -162,52 +255,6 @@ func parseLibraryPURL(value string) (parsedLibraryPURL, bool) {
 		return parsedLibraryPURL{}, false
 	}
 	return parsedLibraryPURL{purlType: purlType, name: name, version: version}, true
-}
-
-func extractLibraryVersion(row LibraryRow, version string) (string, bool) {
-	if row.VersionExtract == "" {
-		return version, version != ""
-	}
-	pattern, err := regexp.Compile(row.VersionExtract)
-	if err != nil {
-		return "", false
-	}
-	match := pattern.FindStringSubmatch(version)
-	if len(match) != 2 || match[1] == "" {
-		return "", false
-	}
-	return match[1], true
-}
-
-func capabilityForDottedVersion(row LibraryRow, version string) (LibraryCapability, bool) {
-	var selected *LibraryCapability
-	for i := range row.Capabilities {
-		capability := &row.Capabilities[i]
-		lowerComparison, err := compareDottedVersions(version, capability.Version)
-		if err != nil || lowerComparison < 0 {
-			continue
-		}
-		if capability.VersionUpper != "" {
-			upperComparison, err := compareDottedVersions(version, capability.VersionUpper)
-			if err != nil || upperComparison > 0 {
-				continue
-			}
-		}
-		if selected == nil {
-			selected = capability
-			continue
-		}
-		comparison, err := compareDottedVersions(capability.Version, selected.Version)
-		if err == nil && comparison > 0 {
-			selected = capability
-		}
-	}
-	if selected == nil {
-		return LibraryCapability{}, false
-	}
-	result := *selected
-	result.Provides = append([]string(nil), selected.Provides...)
-	return result, true
 }
 
 func compareDottedVersions(left, right string) (int, error) {

@@ -4,11 +4,14 @@ import (
 	"debug/buildinfo"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
-	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
+)
+
+const (
+	goPURLType            = "golang"
+	goStandardLibraryName = "stdlib"
 )
 
 // GoBinaryAssets reads Go build information from binary artifacts and returns matching library assets.
@@ -20,15 +23,8 @@ func GoBinaryAssets(root string, artifacts []model.Artifact, cat *Catalogue) []m
 	if !ok {
 		return nil
 	}
-	classification := Classify(
-		model.CryptoAssetLibrary,
-		model.AlgorithmDescriptor{Class: model.CryptoClassNone},
-		model.CryptoUsageNotApplicable,
-		"",
-		false,
-		cat,
-		config.DefaultConfig().CBOM.Severities,
-	)
+	patterns := compileLibraryVersionPatterns(cat)
+	classification := libraryClassification(cat)
 
 	var assets []model.CryptoAsset
 	for _, artifact := range artifacts {
@@ -38,12 +34,12 @@ func GoBinaryAssets(root string, artifacts []model.Artifact, cat *Catalogue) []m
 		if !artifact.Executable && !hasArtifactTag(artifact, "binary") {
 			continue
 		}
-		assets = append(assets, safeGoBinaryAssets(root, artifact, cat, stdlib, classification)...)
+		assets = append(assets, safeGoBinaryAssets(root, artifact, cat, stdlib, patterns, classification)...)
 	}
 	return assets
 }
 
-func safeGoBinaryAssets(root string, artifact model.Artifact, cat *Catalogue, stdlib LibraryRow, classification model.Classification) (assets []model.CryptoAsset) {
+func safeGoBinaryAssets(root string, artifact model.Artifact, cat *Catalogue, stdlib LibraryRow, patterns libraryVersionPatterns, classification model.Classification) (assets []model.CryptoAsset) {
 	defer func() {
 		if recover() != nil {
 			assets = nil
@@ -54,46 +50,69 @@ func safeGoBinaryAssets(root string, artifact model.Artifact, cat *Catalogue, st
 		return nil
 	}
 	info, err := buildinfo.ReadFile(path)
-	if err != nil || info == nil || info.GoVersion == "" {
+	if err != nil {
 		return nil
 	}
+	return goBinaryAssetsFromBuildInfo(info, cat, stdlib, patterns, classification)
+}
 
-	toolchainVersion := strings.TrimPrefix(info.GoVersion, "go")
-	assets = appendLibraryAsset(assets, stdlib, toolchainVersion, "go-build-info", model.CryptoDetectionBuildInfo, classification)
+func goBinaryAssetsFromInfo(info *buildinfo.BuildInfo, cat *Catalogue) []model.CryptoAsset {
+	if cat == nil || info == nil {
+		return nil
+	}
+	stdlib, ok := standardLibraryRow(cat)
+	if !ok {
+		return nil
+	}
+	return goBinaryAssetsFromBuildInfo(info, cat, stdlib, compileLibraryVersionPatterns(cat), libraryClassification(cat))
+}
+
+func goBinaryAssetsFromBuildInfo(info *buildinfo.BuildInfo, cat *Catalogue, stdlib LibraryRow, patterns libraryVersionPatterns, classification model.Classification) []model.CryptoAsset {
+	if info == nil || info.GoVersion == "" {
+		return nil
+	}
+	toolchainVersion := normalizeGoToolchainVersion(info.GoVersion)
+	assets := appendLibraryAsset(nil, stdlib, toolchainVersion, "go-build-info", model.CryptoDetectionBuildInfo, patterns, classification)
 	for _, dependency := range info.Deps {
-		module := dependency
-		if dependency.Replace != nil {
-			module = dependency.Replace
+		if dependency == nil {
+			continue
 		}
-		row, exists := cat.Library(stdlib.PURLType, module.Path)
+		row, exists := cat.Library(stdlib.PURLType, dependency.Path)
 		if !exists {
 			continue
 		}
-		assets = appendLibraryAsset(assets, row, module.Version, "go-build-info", model.CryptoDetectionBuildInfo, classification)
+		if dependency.Replace != nil {
+			assets = appendLibraryAssetWithCapability(assets, row, dependency.Version, "unknown", nil, "go-build-info", model.CryptoDetectionBuildInfo, classification)
+			continue
+		}
+		assets = appendLibraryAsset(assets, row, dependency.Version, "go-build-info", model.CryptoDetectionBuildInfo, patterns, classification)
 	}
 	return assets
 }
 
-func appendLibraryAsset(assets []model.CryptoAsset, row LibraryRow, version, evidence string, detection model.CryptoDetection, classification model.Classification) []model.CryptoAsset {
+func normalizeGoToolchainVersion(version string) string {
+	end := len(version)
+	for _, delimiter := range []string{" ", "-X:"} {
+		if index := strings.Index(version, delimiter); index >= 0 && index < end {
+			end = index
+		}
+	}
+	return strings.TrimPrefix(version[:end], "go")
+}
+
+func appendLibraryAsset(assets []model.CryptoAsset, row LibraryRow, version, evidence string, detection model.CryptoDetection, patterns libraryVersionPatterns, classification model.Classification) []model.CryptoAsset {
+	pqCapable, provides := libraryCapabilityStatus(row, version, patterns)
+	return appendLibraryAssetWithCapability(assets, row, version, pqCapable, provides, evidence, detection, classification)
+}
+
+func appendLibraryAssetWithCapability(assets []model.CryptoAsset, row LibraryRow, version, pqCapable string, provides []string, evidence string, detection model.CryptoDetection, classification model.Classification) []model.CryptoAsset {
 	purl := libraryPURL(row, version)
-	pqCapable, provides := libraryCapabilityStatus(row, version)
 	asset := makeLibraryAsset(row, purl, version, pqCapable, provides, evidence, detection, classification)
 	return append(assets, asset)
 }
 
 func standardLibraryRow(cat *Catalogue) (LibraryRow, bool) {
-	keys := make([]string, 0, len(cat.libraries))
-	for key := range cat.libraries {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		row := cat.libraries[key]
-		if normalize(row.Name) == "stdlib" {
-			return row, true
-		}
-	}
-	return LibraryRow{}, false
+	return cat.Library(goPURLType, goStandardLibraryName)
 }
 
 func resolveGoBinaryPath(root, artifactPath string) (string, bool) {
