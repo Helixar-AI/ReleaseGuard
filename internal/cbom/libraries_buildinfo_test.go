@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
@@ -15,10 +16,11 @@ func TestMergeLibraries_SamePurlKeepsHighestPriorityEvidence(t *testing.T) {
 	catalogue := loadCatalogueForTest(t)
 	row, capability := testLibraryCapability(t, catalogue, func(LibraryRow, LibraryCapability) bool { return true })
 	base := testLibraryAsset(row, capability.Version)
-	withEvidence := func(evidence string) model.CryptoAsset {
+	withEvidenceAndCapability := func(evidence, pqCapable string) model.CryptoAsset {
 		asset := base
 		library := *base.Library
 		library.Evidence = evidence
+		library.PQCapable = pqCapable
 		asset.Library = &library
 		return asset
 	}
@@ -27,22 +29,25 @@ func TestMergeLibraries_SamePurlKeepsHighestPriorityEvidence(t *testing.T) {
 		fromLockfiles []model.CryptoAsset
 		fromBuildInfo []model.CryptoAsset
 		wantEvidence  string
+		wantPQCapable string
 	}{
 		{
-			name:          "build info over lockfile sources",
-			fromLockfiles: []model.CryptoAsset{withEvidence("lockfile"), withEvidence("go.sum")},
-			fromBuildInfo: []model.CryptoAsset{withEvidence("go-build-info"), withEvidence("go-build-info")},
+			name:          "build info over go sum in the same source list",
+			fromBuildInfo: []model.CryptoAsset{withEvidenceAndCapability("go.sum", "no"), withEvidenceAndCapability("go-build-info", "yes")},
 			wantEvidence:  "go-build-info",
+			wantPQCapable: "yes",
 		},
 		{
 			name:          "go sum over lockfile",
-			fromLockfiles: []model.CryptoAsset{withEvidence("lockfile"), withEvidence("go.sum")},
+			fromLockfiles: []model.CryptoAsset{withEvidenceAndCapability("lockfile", "no"), withEvidenceAndCapability("go.sum", "yes")},
 			wantEvidence:  "go.sum",
+			wantPQCapable: "yes",
 		},
 		{
 			name:          "single lockfile source",
-			fromLockfiles: []model.CryptoAsset{withEvidence("lockfile"), withEvidence("lockfile")},
+			fromLockfiles: []model.CryptoAsset{withEvidenceAndCapability("lockfile", "no"), withEvidenceAndCapability("lockfile", "no")},
 			wantEvidence:  "lockfile",
+			wantPQCapable: "no",
 		},
 	}
 	for _, test := range tests {
@@ -54,7 +59,32 @@ func TestMergeLibraries_SamePurlKeepsHighestPriorityEvidence(t *testing.T) {
 			if merged[0].Library == nil || merged[0].Library.Evidence != test.wantEvidence {
 				t.Errorf("kept Evidence = %+v, want %q", merged[0].Library, test.wantEvidence)
 			}
+			if merged[0].Library == nil || merged[0].Library.PQCapable != test.wantPQCapable {
+				t.Errorf("kept PQCapable = %+v, want %q", merged[0].Library, test.wantPQCapable)
+			}
 		})
+	}
+}
+
+func TestMergeLibraries_EqualPriorityPrefersUnknownCapability(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	row, capability := testLibraryCapability(t, catalogue, func(LibraryRow, LibraryCapability) bool { return true })
+	base := testLibraryAsset(row, capability.Version)
+	withCapability := func(pqCapable string) model.CryptoAsset {
+		asset := base
+		library := *base.Library
+		library.Evidence = "go.sum"
+		library.PQCapable = pqCapable
+		asset.Library = &library
+		return asset
+	}
+
+	merged := MergeLibraries([]model.CryptoAsset{withCapability("unknown"), withCapability("no")}, nil)
+	if len(merged) != 1 {
+		t.Fatalf("MergeLibraries() returned %d entries for one purl, want 1", len(merged))
+	}
+	if merged[0].Library == nil || merged[0].Library.PQCapable != "unknown" {
+		t.Errorf("kept library = %+v, want unknown capability", merged[0].Library)
 	}
 }
 
@@ -98,9 +128,9 @@ func TestGoBinaryAssets_DevelToolchainRemainsListedNotCapable(t *testing.T) {
 func TestLibraryPURL_EscapesVersionAndRoundTrips(t *testing.T) {
 	catalogue := loadCatalogueForTest(t)
 	row, _ := testLibraryCapability(t, catalogue, func(LibraryRow, LibraryCapability) bool { return true })
-	version := row.Capabilities[0].Version + "#fragment?query"
+	version := row.Capabilities[0].Version + "#fragment?query@tag"
 	purl := libraryPURL(row, version)
-	wantPURL := "pkg:" + row.PURLType + "/" + row.Name + "@" + url.PathEscape(version)
+	wantPURL := "pkg:" + row.PURLType + "/" + row.Name + "@" + strings.ReplaceAll(url.PathEscape(version), "@", "%40")
 	if purl != wantPURL {
 		t.Fatalf("libraryPURL() = %q, want %q", purl, wantPURL)
 	}
@@ -159,6 +189,9 @@ func TestGoBinaryAssets_ReplacedModuleUsesOriginalIdentityAsUnknown(t *testing.T
 		if asset.Library != nil && asset.Library.PURL == wantPURL {
 			if asset.Library.PQCapable != "unknown" {
 				t.Errorf("replaced module PQCapable = %q, want unknown", asset.Library.PQCapable)
+			}
+			if len(asset.Library.Provides) != 0 {
+				t.Errorf("replaced module Provides = %v, want no algorithms", asset.Library.Provides)
 			}
 			return
 		}

@@ -184,6 +184,11 @@ func preferLibraryAsset(candidate, current model.CryptoAsset) bool {
 	if candidatePriority != currentPriority {
 		return candidatePriority > currentPriority
 	}
+	candidateUnknown := candidate.Library != nil && candidate.Library.PQCapable == "unknown"
+	currentUnknown := current.Library != nil && current.Library.PQCapable == "unknown"
+	if candidateUnknown != currentUnknown {
+		return candidateUnknown
+	}
 	return libraryAssetTieKey(candidate) < libraryAssetTieKey(current)
 }
 
@@ -220,7 +225,8 @@ func makeLibraryAsset(row LibraryRow, purl, version, pqCapable string, provides 
 }
 
 func libraryPURL(row LibraryRow, version string) string {
-	return "pkg:" + row.PURLType + "/" + row.Name + "@" + url.PathEscape(version)
+	escapedVersion := strings.ReplaceAll(url.PathEscape(version), "@", "%40")
+	return "pkg:" + row.PURLType + "/" + row.Name + "@" + escapedVersion
 }
 
 func parseLibraryPURL(value string) (parsedLibraryPURL, bool) {
@@ -255,30 +261,6 @@ func parseLibraryPURL(value string) (parsedLibraryPURL, bool) {
 		return parsedLibraryPURL{}, false
 	}
 	return parsedLibraryPURL{purlType: purlType, name: name, version: version}, true
-}
-
-func compareDottedVersions(left, right string) (int, error) {
-	leftParts, err := parseDottedVersion(left)
-	if err != nil {
-		return 0, err
-	}
-	rightParts, err := parseDottedVersion(right)
-	if err != nil {
-		return 0, err
-	}
-	for i := 0; i < len(leftParts) || i < len(rightParts); i++ {
-		leftPart, rightPart := new(big.Int), new(big.Int)
-		if i < len(leftParts) {
-			leftPart = leftParts[i]
-		}
-		if i < len(rightParts) {
-			rightPart = rightParts[i]
-		}
-		if comparison := leftPart.Cmp(rightPart); comparison != 0 {
-			return comparison, nil
-		}
-	}
-	return 0, nil
 }
 
 func parseDottedVersion(version string) ([]*big.Int, error) {

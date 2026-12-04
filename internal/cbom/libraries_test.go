@@ -68,7 +68,7 @@ func TestLibraries_BelowPQRelease_NotCapable(t *testing.T) {
 			return false
 		}
 		for _, later := range row.Capabilities {
-			comparison, err := compareDottedVersions(later.Version, capability.VersionUpper)
+			comparison, err := compareVersions(later.Version, capability.VersionUpper)
 			if err == nil && later.PQCapable == "yes" && comparison > 0 {
 				return true
 			}
@@ -105,7 +105,7 @@ func TestLibraries_NoMatchingRow_NoAsset(t *testing.T) {
 	}
 }
 
-func TestLibraries_DottedVersionCompare(t *testing.T) {
+func TestLibraries_VersionCompare(t *testing.T) {
 	for _, test := range []struct {
 		left, right string
 		want        int
@@ -114,9 +114,9 @@ func TestLibraries_DottedVersionCompare(t *testing.T) {
 		{left: "2.4", right: "2.4.0", want: 0},
 		{left: "v0.38.0", right: "v0.39.0", want: -1},
 	} {
-		got, err := compareDottedVersions(test.left, test.right)
+		got, err := compareVersions(test.left, test.right)
 		if err != nil || got != test.want {
-			t.Errorf("compareDottedVersions(%q, %q) = %d, %v; want %d", test.left, test.right, got, err, test.want)
+			t.Errorf("compareVersions(%q, %q) = %d, %v; want %d", test.left, test.right, got, err, test.want)
 		}
 	}
 }
