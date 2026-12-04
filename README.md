@@ -249,7 +249,7 @@ A certificate bundle with deprecated members uses the configured `deprecated` se
 | Hybrid TLS key exchanges using P-256 with ML-KEM-768, Curve25519 with ML-KEM-768, and P-384 with ML-KEM-1024 | `hybrid` | Detection not implemented in this version. Protocol negotiation is outside the inventory parser. |
 | The hybrid SSH key exchange and X-Wing keys | `hybrid` | Detection not implemented in this version. The parser does not identify this SSH key exchange or X-Wing keys. |
 
-Crypto findings include a rule ID. Rule versions are carried by crypto findings only. The default `policy.fail_on` list fails `critical` and `high` findings and findings in the `secret` category. Setting `policy.fail_on` in config replaces that list, so repeat any default gates that should remain. A `category: crypto` gate fails on every crypto finding regardless of severity, including `info` findings such as CA bundles and unclassified material. For example, this keeps all defaults and adds the crypto category gate:
+Crypto findings include a rule ID. Rule versions are carried by crypto findings only. The default `policy.fail_on` list fails `critical` and `high` findings and findings in the `secret` category. A `policy.fail_on` list in the config file is merged with the default list by position: each entry is combined with the default entry at the same index, and the list is cut to the length given. An entry that sets only `category` therefore also keeps that position's default `severity`. Write every gate in full, as in the example below. A `category: crypto` gate fails on every crypto finding regardless of severity, including `info` findings such as CA bundles and unclassified material. For example, this keeps all defaults and adds the crypto category gate:
 
 ```yaml
 policy:
@@ -285,13 +285,16 @@ Known limits:
 
 ### Deterministic output
 
-The same ReleaseGuard binary, command arguments, input files including their modification times, and `SOURCE_DATE_EPOCH` produce the same bytes for outputs covered by the guarantee. The command path and output directory matter because the JSON report records them. The CBOM, CycloneDX SBOM, and SARIF do not contain file modification times.
+For repeated runs with the same input path, input contents and modification times, the same ReleaseGuard binary, command arguments and `SOURCE_DATE_EPOCH` produce the same bytes for outputs marked `Yes` in the table. The CBOM, CycloneDX SBOM and SARIF report do not depend on file modification times or on the absolute location of the input directory. The CLI, Markdown, HTML and JSON reports print the scanned path, and the JSON report also records modification times. Without `SOURCE_DATE_EPOCH`, CycloneDX documents omit the timestamp and the JSON report carries three wall-clock values; the other report formats carry none.
 
 | Output | `SOURCE_DATE_EPOCH` unset | `SOURCE_DATE_EPOCH` set |
 |---|---|---|
 | `cbom.cdx.json` | Yes | Yes |
 | `sbom.cdx.json` | Yes | Yes |
 | SARIF report | Yes | Yes |
+| CLI report | Yes | Yes |
+| Markdown report | Yes | Yes |
+| HTML report | Yes | Yes |
 | `crypto` object in the JSON report | Yes | Yes |
 | Whole JSON report from `check --format json` | No, it has three wall-clock values | Yes |
 | `sbom.releaseguard.json` and `--format spdx` output | No, they retain generated time and component-order behavior | No, these previous formats are unchanged |
