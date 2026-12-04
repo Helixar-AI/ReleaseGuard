@@ -20,14 +20,7 @@ import (
 )
 
 func TestWriteReleaseGuardJSON_KeepsPreviousKeys(t *testing.T) {
-	bill := &model.SBOM{
-		Format:      model.SBOMFormatCycloneDX,
-		Version:     "1",
-		GeneratedAt: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
-		InputPath:   "input",
-		Components:  []model.SBOMComponent{},
-		Total:       0,
-	}
+	bill := legacyCharacterisationBill()
 	out := filepath.Join(t.TempDir(), "bill.json")
 
 	if err := NewEngine(nil).Write(bill, "releaseguard-json", out, cdx.Meta{}); err != nil {
@@ -38,51 +31,74 @@ func TestWriteReleaseGuardJSON_KeepsPreviousKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(): %v", err)
 	}
-	var document map[string]json.RawMessage
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("unmarshal document: %v", err)
-	}
-	wantKeys := []string{"components", "format", "generated_at", "input_path", "total", "version"}
-	gotKeys := make([]string, 0, len(document))
-	for key := range document {
-		gotKeys = append(gotKeys, key)
-	}
-	sort.Strings(gotKeys)
-	if len(gotKeys) != len(wantKeys) {
-		t.Fatalf("keys = %v, want %v", gotKeys, wantKeys)
-	}
-	for i := range wantKeys {
-		if gotKeys[i] != wantKeys[i] {
-			t.Fatalf("keys = %v, want %v", gotKeys, wantKeys)
-		}
+
+	wantCompact := `{"components":[{"ecosystem":"node","licenses":["Apache-2.0"],"name":"@s/y","purl":"pkg:npm/@s/y@2.0.0","version":"2.0.0"},{"ecosystem":"node","hashes":[{"algorithm":"SHA-256","value":"aabb"}],"licenses":["MIT"],"name":"duplicate","purl":"pkg:npm/duplicate@1.0.0","version":"1.0.0"},{"ecosystem":"node","hashes":[{"algorithm":"SHA-512","value":"ccdd"}],"licenses":["BSD-3-Clause"],"name":"duplicate","purl":"pkg:npm/duplicate@1.0.0","version":"1.0.0"},{"ecosystem":"node","licenses":["MIT"],"name":"parent/node_modules/x","purl":"pkg:npm/parent/node_modules/x@1.0.0","version":"1.0.0"}],"format":"cyclonedx","input_path":"input","total":4,"version":"1"}`
+	assertLegacyContent(t, data, wantCompact)
+
+	wantBytes := `{
+  "format": "cyclonedx",
+  "version": "1",
+  "generated_at": "2024-01-02T03:04:05Z",
+  "input_path": "input",
+  "components": [
+    {
+      "name": "parent/node_modules/x",
+      "version": "1.0.0",
+      "purl": "pkg:npm/parent/node_modules/x@1.0.0",
+      "licenses": [
+        "MIT"
+      ],
+      "ecosystem": "node"
+    },
+    {
+      "name": "@s/y",
+      "version": "2.0.0",
+      "purl": "pkg:npm/@s/y@2.0.0",
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "ecosystem": "node"
+    },
+    {
+      "name": "duplicate",
+      "version": "1.0.0",
+      "purl": "pkg:npm/duplicate@1.0.0",
+      "licenses": [
+        "MIT"
+      ],
+      "ecosystem": "node",
+      "hashes": [
+        {
+          "algorithm": "SHA-256",
+          "value": "aabb"
+        }
+      ]
+    },
+    {
+      "name": "duplicate",
+      "version": "1.0.0",
+      "purl": "pkg:npm/duplicate@1.0.0",
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "ecosystem": "node",
+      "hashes": [
+        {
+          "algorithm": "SHA-512",
+          "value": "ccdd"
+        }
+      ]
+    }
+  ],
+  "total": 4
+}`
+	if string(data) != wantBytes {
+		t.Fatalf("releaseguard-json bytes = %s, want %s", data, wantBytes)
 	}
 }
 
 func TestWriteSPDX_ContentUnchanged(t *testing.T) {
-	bill := &model.SBOM{
-		Format:      model.SBOMFormatCycloneDX,
-		Version:     "1",
-		GeneratedAt: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
-		InputPath:   "input",
-		Components: []model.SBOMComponent{
-			{
-				Name:       "zeta",
-				Version:    "2.0.0",
-				PackageURL: "pkg:npm/zeta@2.0.0",
-				Licenses:   []string{"MIT"},
-				Ecosystem:  "node",
-			},
-			{
-				Name:       "alpha",
-				Version:    "1.0.0",
-				PackageURL: "pkg:npm/alpha@1.0.0",
-				Licenses:   []string{"Apache-2.0"},
-				Ecosystem:  "node",
-				Hashes:     []model.Hash{{Algorithm: "SHA-256", Value: "aabb"}},
-			},
-		},
-		Total: 2,
-	}
+	bill := legacyCharacterisationBill()
 	out := filepath.Join(t.TempDir(), "bill.json")
 
 	if err := NewEngine(nil).Write(bill, "spdx", out, cdx.Meta{}); err != nil {
@@ -93,26 +109,133 @@ func TestWriteSPDX_ContentUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(): %v", err)
 	}
+	wantCompact := `{"components":[{"ecosystem":"node","licenses":["Apache-2.0"],"name":"@s/y","purl":"pkg:npm/@s/y@2.0.0","version":"2.0.0"},{"ecosystem":"node","hashes":[{"algorithm":"SHA-256","value":"aabb"}],"licenses":["MIT"],"name":"duplicate","purl":"pkg:npm/duplicate@1.0.0","version":"1.0.0"},{"ecosystem":"node","hashes":[{"algorithm":"SHA-512","value":"ccdd"}],"licenses":["BSD-3-Clause"],"name":"duplicate","purl":"pkg:npm/duplicate@1.0.0","version":"1.0.0"},{"ecosystem":"node","licenses":["MIT"],"name":"parent/node_modules/x","purl":"pkg:npm/parent/node_modules/x@1.0.0","version":"1.0.0"}],"format":"spdx","input_path":"input","total":4,"version":"1"}`
+	assertLegacyContent(t, data, wantCompact)
+
+	wantBytes := `{
+  "format": "spdx",
+  "version": "1",
+  "generated_at": "2024-01-02T03:04:05Z",
+  "input_path": "input",
+  "components": [
+    {
+      "name": "parent/node_modules/x",
+      "version": "1.0.0",
+      "purl": "pkg:npm/parent/node_modules/x@1.0.0",
+      "licenses": [
+        "MIT"
+      ],
+      "ecosystem": "node"
+    },
+    {
+      "name": "@s/y",
+      "version": "2.0.0",
+      "purl": "pkg:npm/@s/y@2.0.0",
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "ecosystem": "node"
+    },
+    {
+      "name": "duplicate",
+      "version": "1.0.0",
+      "purl": "pkg:npm/duplicate@1.0.0",
+      "licenses": [
+        "MIT"
+      ],
+      "ecosystem": "node",
+      "hashes": [
+        {
+          "algorithm": "SHA-256",
+          "value": "aabb"
+        }
+      ]
+    },
+    {
+      "name": "duplicate",
+      "version": "1.0.0",
+      "purl": "pkg:npm/duplicate@1.0.0",
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "ecosystem": "node",
+      "hashes": [
+        {
+          "algorithm": "SHA-512",
+          "value": "ccdd"
+        }
+      ]
+    }
+  ],
+  "total": 4
+}`
+	if string(data) != wantBytes {
+		t.Fatalf("SPDX bytes = %s, want %s", data, wantBytes)
+	}
+}
+
+func legacyCharacterisationBill() *model.SBOM {
+	return &model.SBOM{
+		Format:      model.SBOMFormatCycloneDX,
+		Version:     "1",
+		GeneratedAt: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
+		InputPath:   "input",
+		Components: []model.SBOMComponent{
+			{
+				Name:       "parent/node_modules/x",
+				Version:    "1.0.0",
+				PackageURL: "pkg:npm/parent/node_modules/x@1.0.0",
+				Licenses:   []string{"MIT"},
+				Ecosystem:  "node",
+			},
+			{
+				Name:       "@s/y",
+				Version:    "2.0.0",
+				PackageURL: "pkg:npm/@s/y@2.0.0",
+				Licenses:   []string{"Apache-2.0"},
+				Ecosystem:  "node",
+			},
+			{
+				Name:       "duplicate",
+				Version:    "1.0.0",
+				PackageURL: "pkg:npm/duplicate@1.0.0",
+				Licenses:   []string{"MIT"},
+				Ecosystem:  "node",
+				Hashes:     []model.Hash{{Algorithm: "SHA-256", Value: "aabb"}},
+			},
+			{
+				Name:       "duplicate",
+				Version:    "1.0.0",
+				PackageURL: "pkg:npm/duplicate@1.0.0",
+				Licenses:   []string{"BSD-3-Clause"},
+				Ecosystem:  "node",
+				Hashes:     []model.Hash{{Algorithm: "SHA-512", Value: "ccdd"}},
+			},
+		},
+		Total: 4,
+	}
+}
+
+func assertLegacyContent(t *testing.T, data []byte, want string) {
+	t.Helper()
 	var document map[string]any
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatalf("unmarshal document: %v", err)
 	}
 	delete(document, "generated_at")
 	components := document["components"].([]any)
-	sort.Slice(components, func(i, j int) bool {
+	sort.SliceStable(components, func(i, j int) bool {
 		left := components[i].(map[string]any)["purl"].(string)
 		right := components[j].(map[string]any)["purl"].(string)
 		return left < right
 	})
 	document["components"] = components
-
 	got, err := json.Marshal(document)
 	if err != nil {
 		t.Fatalf("marshal normalised document: %v", err)
 	}
-	want := `{"components":[{"ecosystem":"node","hashes":[{"algorithm":"SHA-256","value":"aabb"}],"licenses":["Apache-2.0"],"name":"alpha","purl":"pkg:npm/alpha@1.0.0","version":"1.0.0"},{"ecosystem":"node","licenses":["MIT"],"name":"zeta","purl":"pkg:npm/zeta@2.0.0","version":"2.0.0"}],"format":"spdx","input_path":"input","total":2,"version":"1"}`
 	if string(got) != want {
-		t.Fatalf("SPDX content = %s, want %s", got, want)
+		t.Fatalf("legacy content = %s, want %s", got, want)
 	}
 }
 
@@ -174,17 +297,15 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 	goH1 := base64.StdEncoding.EncodeToString(goDigest[:])
 	bill := &model.SBOM{
 		Components: []model.SBOMComponent{{
-			Name:       "react",
-			Version:    "18.2.0",
-			PackageURL: "pkg:npm/react@18.2.0",
-			Licenses:   []string{"MIT"},
-			Ecosystem:  "node",
+			Name:        "react",
+			Version:     "18.2.0",
+			PackageURL:  "pkg:npm/react@18.2.0",
+			Description: "legacy component description",
+			Licenses:    []string{"MIT"},
+			Ecosystem:   "node",
 			Hashes: []model.Hash{{
 				Algorithm: "sha512",
 				Value:     base64.StdEncoding.EncodeToString(npmDigest[:]),
-			}, {
-				Algorithm: "sha999",
-				Value:     "not a hash",
 			}},
 		}, {
 			Name:       "golang.org/x/crypto",
@@ -208,13 +329,13 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(): %v", err)
 	}
-	cdxtest.Validate(t, data)
 	type componentOutput struct {
-		Name       string          `json:"name"`
-		Version    string          `json:"version"`
-		PackageURL string          `json:"purl"`
-		Licenses   json.RawMessage `json:"licenses"`
-		Hashes     []struct {
+		Name        string          `json:"name"`
+		Version     string          `json:"version"`
+		PackageURL  string          `json:"purl"`
+		Description string          `json:"description"`
+		Licenses    json.RawMessage `json:"licenses"`
+		Hashes      []struct {
 			Algorithm string `json:"alg"`
 			Content   string `json:"content"`
 		} `json:"hashes"`
@@ -244,6 +365,9 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 	}
 	if react.Version != "18.2.0" {
 		t.Errorf("react version = %q, want %q", react.Version, "18.2.0")
+	}
+	if react.Description != "" {
+		t.Errorf("react description = %q, want omitted", react.Description)
 	}
 	var licenses []struct {
 		License struct {
@@ -293,6 +417,7 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 	if len(goComponent.Hashes) != 0 {
 		t.Errorf("Go hashes = %v, want h1 value in a property", goComponent.Hashes)
 	}
+	cdxtest.Validate(t, data)
 }
 
 func generateNodeBill(t *testing.T) (*Engine, *model.SBOM) {

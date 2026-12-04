@@ -73,19 +73,22 @@ func (e *Engine) Write(bill *model.SBOM, format, out string, meta cdx.Meta) erro
 	case "releaseguard-json":
 		return writeLegacyJSON(bill, out)
 	default:
-		return writeCycloneDX(bill, out, meta)
+		return e.writeCycloneDX(bill, out, meta)
 	}
 }
 
 func (e *Engine) writeSPDX(bill *model.SBOM, out string) error {
-	warning := e.Warn
-	if warning == nil {
-		warning = os.Stderr
-	}
-	if _, err := fmt.Fprintln(warning, "warning: SPDX output is the tool's internal JSON, not a conformant SPDX document"); err != nil {
+	if _, err := fmt.Fprintln(e.warningWriter(), "warning: SPDX output is the tool's internal JSON, not a conformant SPDX document"); err != nil {
 		return err
 	}
 	return writeLegacyJSON(bill, out)
+}
+
+func (e *Engine) warningWriter() io.Writer {
+	if e.Warn == nil {
+		return os.Stderr
+	}
+	return e.Warn
 }
 
 func writeLegacyJSON(bill *model.SBOM, out string) error {

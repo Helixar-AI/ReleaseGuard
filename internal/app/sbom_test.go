@@ -28,13 +28,7 @@ func TestDefaultSBOMOut(t *testing.T) {
 }
 
 func TestSBOM_InvalidSourceDateEpochIsError(t *testing.T) {
-	configDir := t.TempDir()
-	outputDir := t.TempDir()
-	configPath := filepath.Join(configDir, "config.yml")
-	configContents := []byte(fmt.Sprintf("output:\n  directory: %q\n", outputDir))
-	if err := os.WriteFile(configPath, configContents, 0600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	configPath := sbomTestConfig(t)
 	t.Setenv("SOURCE_DATE_EPOCH", "invalid")
 
 	err := SBOM(t.TempDir(), "cyclonedx", "", configPath, false)
@@ -44,4 +38,27 @@ func TestSBOM_InvalidSourceDateEpochIsError(t *testing.T) {
 	if !strings.Contains(err.Error(), "SOURCE_DATE_EPOCH") {
 		t.Errorf("SBOM() error = %q, want SOURCE_DATE_EPOCH context", err)
 	}
+}
+
+func TestSBOM_InvalidSourceDateEpochIgnoredForLegacyFormats(t *testing.T) {
+	for _, format := range []string{"spdx", "releaseguard-json"} {
+		t.Run(format, func(t *testing.T) {
+			t.Setenv("SOURCE_DATE_EPOCH", "invalid")
+			if err := SBOM(t.TempDir(), format, "", sbomTestConfig(t), false); err != nil {
+				t.Fatalf("SBOM(%q) error = %v, want success", format, err)
+			}
+		})
+	}
+}
+
+func sbomTestConfig(t *testing.T) string {
+	t.Helper()
+	configDir := t.TempDir()
+	outputDir := t.TempDir()
+	configPath := filepath.Join(configDir, "config.yml")
+	configContents := []byte(fmt.Sprintf("output:\n  directory: %q\n", outputDir))
+	if err := os.WriteFile(configPath, configContents, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return configPath
 }

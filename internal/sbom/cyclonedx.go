@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -137,10 +138,17 @@ func uniqueSortedHashes(values []model.Hash) []model.Hash {
 	return result
 }
 
-func writeCycloneDX(bill *model.SBOM, out string, meta cdx.Meta) error {
+func (e *Engine) writeCycloneDX(bill *model.SBOM, out string, meta cdx.Meta) error {
 	components := make([]cyclonedx.Component, 0, len(bill.Components))
+	warning := e.warningWriter()
 	for _, component := range Normalise(bill.Components) {
-		components = append(components, toCycloneDXComponent(component))
+		converted, dropped := toCycloneDXComponent(component)
+		for _, hash := range dropped {
+			if _, err := fmt.Fprintf(warning, "warning: omitted hash for component %q (algorithm %q)\n", component.Name, hash.Algorithm); err != nil {
+				return err
+			}
+		}
+		components = append(components, converted)
 	}
 	assemblies := []cyclonedx.BOMReference{"release"}
 	compositions := []cyclonedx.Composition{{
@@ -159,15 +167,15 @@ func writeCycloneDX(bill *model.SBOM, out string, meta cdx.Meta) error {
 	return os.WriteFile(out, data.Bytes(), 0644)
 }
 
-func toCycloneDXComponent(component model.SBOMComponent) cyclonedx.Component {
+func toCycloneDXComponent(component model.SBOMComponent) (cyclonedx.Component, []model.Hash) {
 	converted := cyclonedx.Component{
-		BOMRef:      component.PackageURL,
-		Type:        cyclonedx.ComponentTypeLibrary,
-		Name:        component.Name,
-		Version:     component.Version,
-		Description: component.Description,
-		PackageURL:  component.PackageURL,
+		BOMRef:     component.PackageURL,
+		Type:       cyclonedx.ComponentTypeLibrary,
+		Name:       component.Name,
+		Version:    component.Version,
+		PackageURL: component.PackageURL,
 	}
+	var dropped []model.Hash
 	if len(component.Licenses) > 0 {
 		licenses := make(cyclonedx.Licenses, 0, len(component.Licenses))
 		for _, license := range component.Licenses {
@@ -195,10 +203,12 @@ func toCycloneDXComponent(component model.SBOMComponent) cyclonedx.Component {
 		}
 		algorithm, ok := cyclonedxHashAlgorithm(hash.Algorithm)
 		if !ok {
+			dropped = append(dropped, hash)
 			continue
 		}
-		content, ok := hashContent(component.Ecosystem, hash.Value)
+		content, ok := hashContent(component.Ecosystem, algorithm, hash.Value)
 		if !ok {
+			dropped = append(dropped, hash)
 			continue
 		}
 		hashes = append(hashes, cyclonedx.Hash{Algorithm: algorithm, Value: content})
@@ -209,7 +219,7 @@ func toCycloneDXComponent(component model.SBOMComponent) cyclonedx.Component {
 	if len(properties) > 0 {
 		converted.Properties = &properties
 	}
-	return converted
+	return converted, dropped
 }
 
 func cyclonedxHashAlgorithm(value string) (cyclonedx.HashAlgorithm, bool) {
@@ -243,20 +253,44 @@ func cyclonedxHashAlgorithm(value string) (cyclonedx.HashAlgorithm, bool) {
 	}
 }
 
-func hashContent(ecosystem, value string) (string, bool) {
+func hashContent(ecosystem string, algorithm cyclonedx.HashAlgorithm, value string) (string, bool) {
+	var decoded []byte
+	var err error
 	if strings.EqualFold(ecosystem, "node") {
-		decoded, err := base64.StdEncoding.DecodeString(value)
-		if err != nil {
-			decoded, err = base64.RawStdEncoding.DecodeString(value)
-		}
-		if err != nil || len(decoded) == 0 {
+		values := strings.Fields(value)
+		if len(values) == 0 {
 			return "", false
 		}
-		return hex.EncodeToString(decoded), true
+		decoded, err = base64.StdEncoding.DecodeString(values[0])
+		if err != nil {
+			decoded, err = base64.RawStdEncoding.DecodeString(values[0])
+		}
+	} else {
+		decoded, err = hex.DecodeString(value)
 	}
-	decoded, err := hex.DecodeString(value)
 	if err != nil || len(decoded) == 0 {
 		return "", false
 	}
+	wantLength, ok := hashByteLength(algorithm)
+	if !ok || len(decoded) != wantLength {
+		return "", false
+	}
 	return hex.EncodeToString(decoded), true
+}
+
+func hashByteLength(algorithm cyclonedx.HashAlgorithm) (int, bool) {
+	switch algorithm {
+	case cyclonedx.HashAlgoMD5:
+		return 16, true
+	case cyclonedx.HashAlgoSHA1:
+		return 20, true
+	case cyclonedx.HashAlgoSHA256, cyclonedx.HashAlgoSHA3_256, cyclonedx.HashAlgoBlake2b_256, cyclonedx.HashAlgoBlake3:
+		return 32, true
+	case cyclonedx.HashAlgoSHA384, cyclonedx.HashAlgoSHA3_384, cyclonedx.HashAlgoBlake2b_384:
+		return 48, true
+	case cyclonedx.HashAlgoSHA512, cyclonedx.HashAlgoSHA3_512, cyclonedx.HashAlgoBlake2b_512:
+		return 64, true
+	default:
+		return 0, false
+	}
 }

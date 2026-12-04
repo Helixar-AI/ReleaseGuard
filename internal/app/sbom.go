@@ -15,9 +15,12 @@ func SBOM(path, format, out, configPath string, enrichCVE bool) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	sourceDateEpoch, err := cdx.SourceDateEpochFromEnv()
-	if err != nil {
-		return fmt.Errorf("reading source date epoch: %w", err)
+	var sourceDateEpoch *int64
+	if format != "spdx" && format != "releaseguard-json" {
+		sourceDateEpoch, err = cdx.SourceDateEpochFromEnv()
+		if err != nil {
+			return fmt.Errorf("reading source date epoch: %w", err)
+		}
 	}
 
 	if out == "" {
@@ -52,7 +55,11 @@ func SBOM(path, format, out, configPath string, enrichCVE bool) error {
 		return fmt.Errorf("writing SBOM: %w", err)
 	}
 
-	fmt.Printf("  %d components found\n", bill.Total)
+	componentCount := bill.Total
+	if format != "spdx" && format != "releaseguard-json" {
+		componentCount = len(sbom.Normalise(bill.Components))
+	}
+	fmt.Printf("  %d components found\n", componentCount)
 	fmt.Printf("  SBOM written to %s\n", out)
 	return nil
 }
