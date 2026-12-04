@@ -90,7 +90,7 @@ func (g *GitHubCreator) filterFindings(findings []model.Finding) []model.Finding
 
 	var matched []model.Finding
 	for _, f := range findings {
-		if f.Category == model.CategoryCrypto {
+		if strings.EqualFold(f.Category, model.CategoryCrypto) {
 			continue
 		}
 		if sevSet[strings.ToLower(f.Severity)] {

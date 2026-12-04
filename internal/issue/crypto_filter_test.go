@@ -12,23 +12,33 @@ import (
 )
 
 func TestFilterFindings_ExcludesCryptoCategory(t *testing.T) {
-	cfg := config.GitHubIssuesConfig{Severities: []string{"critical", "high"}}
-	creator, err := NewGitHubCreator("token", "owner/repo", cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name     string
+		category string
+	}{
+		{name: "canonical category", category: model.CategoryCrypto},
+		{name: "variant category spelling", category: "Crypto"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.GitHubIssuesConfig{Severities: []string{"critical", "high"}}
+			creator, err := NewGitHubCreator("token", "owner/repo", cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	findings := []model.Finding{
-		{ID: "RG-SEC-001", Category: model.CategorySecret, Severity: model.SeverityCritical},
-		{ID: "RG-CRYPTO-001", Category: model.CategoryCrypto, Severity: model.SeverityCritical},
-	}
+			findings := []model.Finding{
+				{ID: "RG-SEC-001", Category: model.CategorySecret, Severity: model.SeverityCritical},
+				{ID: "RG-CRYPTO-001", Category: tc.category, Severity: model.SeverityCritical},
+			}
 
-	matched := creator.filterFindings(findings)
-	if len(matched) != 1 {
-		t.Fatalf("expected only the secret finding after filtering crypto, got %d findings", len(matched))
-	}
-	if matched[0].ID != "RG-SEC-001" {
-		t.Errorf("matched finding has ID %q, want %q", matched[0].ID, "RG-SEC-001")
+			matched := creator.filterFindings(findings)
+			if len(matched) != 1 {
+				t.Fatalf("expected only the secret finding after filtering crypto, got %d findings", len(matched))
+			}
+			if matched[0].ID != "RG-SEC-001" {
+				t.Errorf("matched finding has ID %q, want %q", matched[0].ID, "RG-SEC-001")
+			}
+		})
 	}
 }
 
