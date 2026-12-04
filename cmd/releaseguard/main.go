@@ -120,7 +120,7 @@ func newCheckCmd() *cobra.Command {
 	cmd.Flags().String("format", "cli", "output format: cli, json, sarif, markdown, html")
 	cmd.Flags().String("out", "", "write output to file instead of stdout")
 	cmd.Flags().Bool("cbom", false, "write a cryptographic bill of materials")
-	cmd.Flags().String("cbom-out", "", "write CBOM to file (default: output directory)")
+	cmd.Flags().String("cbom-out", "", "CBOM output path (default: cbom.output, else <output.directory>/cbom.cdx.json)")
 	return cmd
 }
 
@@ -170,7 +170,7 @@ func newSBOMCmd() *cobra.Command {
 	cmd.Flags().String("out", "", "write SBOM to file (default depends on format)")
 	cmd.Flags().Bool("enrich-cve", false, "enrich SBOM with VEX data from OSV.dev")
 	cmd.Flags().Bool("cbom", false, "also write a cryptographic bill of materials")
-	cmd.Flags().String("cbom-out", "", "write CBOM to file (default: output directory)")
+	cmd.Flags().String("cbom-out", "", "CBOM output path (default: cbom.output, else <output.directory>/cbom.cdx.json)")
 	return cmd
 }
 

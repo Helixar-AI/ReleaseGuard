@@ -30,6 +30,11 @@ type CheckOutcome struct {
 
 // Check runs the full scanner pipeline and policy evaluation against opts.Path.
 func Check(opts CheckOptions) (CheckOutcome, error) {
+	now, err := runTime()
+	if err != nil {
+		return CheckOutcome{}, err
+	}
+
 	path, format, out, configPath := opts.Path, opts.Format, opts.Out, opts.ConfigPath
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -54,7 +59,7 @@ func Check(opts CheckOptions) (CheckOutcome, error) {
 
 	manifest := &model.Manifest{
 		Version:     "1",
-		GeneratedAt: time.Now().UTC(),
+		GeneratedAt: now,
 		InputPath:   path,
 		TotalFiles:  len(artifacts),
 		Artifacts:   artifacts,
@@ -91,6 +96,7 @@ func Check(opts CheckOptions) (CheckOutcome, error) {
 	// Policy
 	fmt.Println("  Evaluating policy...")
 	evaluator := policy.NewEvaluator(cfg)
+	evaluator.Now = func() time.Time { return now }
 	result := evaluator.Evaluate(findings)
 
 	scanResult := &model.ScanResult{
@@ -100,7 +106,7 @@ func Check(opts CheckOptions) (CheckOutcome, error) {
 		Findings:     findings,
 		PolicyResult: result,
 		EvidenceDir:  cfg.Output.Directory,
-		Timestamp:    time.Now().UTC().Format(time.RFC3339),
+		Timestamp:    now.Format(time.RFC3339),
 		Crypto:       cryptoInventory,
 	}
 

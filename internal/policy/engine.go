@@ -12,6 +12,7 @@ import (
 // Evaluator runs policy gates against a set of findings.
 type Evaluator struct {
 	cfg *config.Config
+	Now func() time.Time
 }
 
 // NewEvaluator returns an Evaluator configured from cfg.
@@ -21,9 +22,13 @@ func NewEvaluator(cfg *config.Config) *Evaluator {
 
 // Evaluate assesses findings against all configured policy gates.
 func (e *Evaluator) Evaluate(findings []model.Finding) *model.PolicyResult {
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
 	result := &model.PolicyResult{
 		Result:    model.OutcomePass,
-		Timestamp: time.Now().UTC(),
+		Timestamp: now().UTC(),
 	}
 
 	// Severity and category gates (fail_on)
