@@ -20,7 +20,8 @@
       "mode": "local",
       "produces_signature": false,
       "schemes": [],
-      "note_template": "Signing mode: local. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The algorithm depends on the key supplied and is not determined."
+      "note_template": "Signing mode: local. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The algorithm depends on the key supplied and is not determined.",
+      "basis": "policy"
     }
   ]
 }

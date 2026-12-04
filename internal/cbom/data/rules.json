@@ -163,7 +163,9 @@
         "not-applicable"
       ],
       "severity_key": "none",
-      "title": "JWT algorithm value none"
+      "title": "JWT algorithm value none",
+      "intended_default": "critical",
+      "basis": "policy"
     },
     {
       "id": "RG-CRYPTO-035",
@@ -191,7 +193,8 @@
         "not-applicable"
       ],
       "severity_key": "ca_bundle",
-      "title": "Certificate bundle"
+      "title": "Certificate bundle",
+      "basis": "policy"
     },
     {
       "id": "RG-CRYPTO-090",
@@ -206,7 +209,8 @@
         "undetermined"
       ],
       "severity_key": "unclassified",
-      "title": "Algorithm classification unavailable"
+      "title": "Algorithm classification unavailable",
+      "basis": "policy"
     },
     {
       "id": "RG-CRYPTO-100",
@@ -219,7 +223,8 @@
         "not-applicable"
       ],
       "severity_key": "none",
-      "title": "Library capability"
+      "title": "Library capability",
+      "basis": "policy"
     },
     {
       "id": "RG-CRYPTO-110",
@@ -232,48 +237,59 @@
         "not-applicable"
       ],
       "severity_key": "none",
-      "title": "Signing mode"
+      "title": "Signing mode",
+      "basis": "policy"
     }
   ],
   "notes": [
     {
       "code": "usage-undetermined",
-      "text": "The asset's purpose could not be determined from the available data."
+      "text": "The asset's purpose could not be determined from the available data.",
+      "basis": "policy"
     },
     {
       "code": "size-unknown",
-      "text": "The key size was not available to the parser."
+      "text": "The key size was not available to the parser.",
+      "basis": "policy"
     },
     {
       "code": "signer-key-size-unknown",
-      "text": "The signer key size was not available; the signature is rated by its hash."
+      "text": "The signer key size was not available; the signature is rated by its hash.",
+      "basis": "policy"
     },
     {
       "code": "encrypted",
-      "text": "Legacy encrypted PEM block types identify the key family; encrypted contents were not parsed."
+      "text": "For legacy encrypted PEM, the block type identifies the key family. Encrypted PKCS#8 leaves the key family unknown because its contents were not parsed.",
+      "basis": "policy"
     },
     {
       "code": "not-parsed",
-      "text": "The container is recorded without parsing its contents."
+      "text": "The object was recorded, but its contents were not parsed.",
+      "basis": "policy"
     },
     {
       "code": "container-not-read",
-      "text": "The file is a key or certificate container (PKCS#12 or Java keystore); its contents were not read."
+      "text": "The file is a key or certificate container (PKCS#12 or Java keystore); its contents were not read.",
+      "basis": "policy"
     },
     {
       "code": "self-signed-signature-not-rated",
-      "text": "The signature hash of a self-signed certificate is not rated."
+      "text": "The signature hash of a self-signed certificate is not rated.",
+      "basis": "policy"
     },
     {
       "code": "detection-not-implemented",
-      "text": "The catalogue includes this algorithm, but the current parser does not identify it."
+      "text": "The catalogue includes this algorithm, but the current parser does not identify it.",
+      "basis": "policy"
     }
   ],
   "bundle": {
+    "basis": "policy",
     "min_certificates": 5,
     "min_ca_fraction": 0.8
   },
   "scope": {
+    "basis": "policy",
     "checked": [
       "X.509 certificates, private and public keys and Diffie-Hellman parameters in PEM form inside text files, including PEM text stored with escaped line breaks inside JSON strings",
       "certificates and keys in DER form in files with the extensions .der, .cer, .crt, .key, .p8 and .pk8",

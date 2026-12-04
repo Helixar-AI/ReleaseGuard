@@ -569,6 +569,18 @@
       "iana_group": 4589
     },
     {
+      "name": "mlkem768x25519-sha256",
+      "family": "hybrid-key-exchange",
+      "primitive": "key-agree",
+      "classical_security_bits": 128,
+      "nist_quantum_level": 3,
+      "class": "hybrid",
+      "detection": "not-implemented",
+      "source": "https://go.googlesource.com/crypto/+/refs/tags/v0.38.0/ssh/mlkem.go https://go.googlesource.com/crypto/+/refs/tags/v0.58.0/ssh/mlkem.go",
+      "confirmed_on": "2026-12-04",
+      "detection_note": "The current parser does not identify this SSH key exchange."
+    },
+    {
       "name": "ML-DSA-44+RSA-2048-PSS-SHA256",
       "family": "composite-ml-dsa",
       "primitive": "combiner",
@@ -944,12 +956,13 @@
       "name": "X-Wing",
       "family": "x-wing",
       "primitive": "combiner",
-      "classical_security_bits": 0,
-      "nist_quantum_level": 0,
+      "classical_security_bits": 128,
+      "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "implemented",
+      "detection": "not-implemented",
       "source": "https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
-      "confirmed_on": "2026-12-04"
+      "confirmed_on": "2026-12-04",
+      "detection_note": "The current parser does not identify X-Wing keys."
     }
   ],
   "rsa_size_bands": [

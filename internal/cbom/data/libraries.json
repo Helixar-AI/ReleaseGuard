@@ -57,7 +57,7 @@
             "ML-KEM-1024",
             "X25519MLKEM768"
           ],
-          "evidence": "Go 1.24 adds ML-KEM-768, ML-KEM-1024, and X25519MLKEM768 in crypto/tls.",
+          "evidence": "Go 1.24 adds ML-KEM-768 and ML-KEM-1024 in crypto/mlkem, and X25519MLKEM768 in crypto/tls.",
           "source": "https://go.dev/doc/go1.24 https://go.dev/doc/go1.26 https://go.dev/doc/go1.27 https://go.dev/doc/devel/release",
           "confirmed_on": "2026-12-04"
         },
@@ -104,7 +104,7 @@
           "version": "v0.38.0",
           "pq_capable": "unknown",
           "provides": [
-            "X25519MLKEM768"
+            "mlkem768x25519-sha256"
           ],
           "evidence": "The SSH key exchange is present; whether it is in the default list depends on the Go toolchain and module version.",
           "source": "https://go.googlesource.com/crypto",
@@ -114,7 +114,7 @@
           "version": "v0.58.0",
           "pq_capable": "unknown",
           "provides": [
-            "X25519MLKEM768",
+            "mlkem768x25519-sha256",
             "ML-DSA-44",
             "ML-DSA-65",
             "ML-DSA-87"
@@ -283,7 +283,7 @@
           "version": "48.0.0",
           "pq_capable": "unknown",
           "provides": [],
-          "evidence": "Published wheels link OpenSSL 3.5; source builds depend on the linked OpenSSL.",
+          "evidence": "Published wheels link OpenSSL 3.5 or later; source builds depend on the linked OpenSSL.",
           "source": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         },
@@ -357,7 +357,11 @@
         {
           "version": "6.1.0",
           "pq_capable": "yes",
-          "provides": [],
+          "provides": [
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
+          ],
           "evidence": "The release adds ML-DSA algorithm identifiers; cryptographic operations use the selected JavaScript runtime.",
           "source": "https://github.com/panva/jose/blob/main/CHANGELOG.md",
           "confirmed_on": "2026-12-04"
@@ -393,7 +397,7 @@
           "pq_capable": "no",
           "provides": [],
           "evidence": "Releases 0.7.x through 0.8.2 do not expose the confirmed ML-KEM-768 or X-Wing functions.",
-          "source": "https://github.com/jedisct1/libsodium.js/tree/0.8.3/wrapper/symbols https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
+          "source": "https://github.com/jedisct1/libsodium.js/tree/0.8.2/wrapper/symbols https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
           "confirmed_on": "2026-12-04"
         },
         {

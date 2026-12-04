@@ -120,6 +120,15 @@ func TestCatalogue_RuleContract(t *testing.T) {
 		if row["severity_key"] != want.severity {
 			t.Errorf("rule %q severity_key = %v, want %q", id, row["severity_key"], want.severity)
 		}
+		if id == "RG-CRYPTO-034" && row["intended_default"] != "critical" {
+			t.Errorf("rule %q intended_default = %v, want critical", id, row["intended_default"])
+		}
+		if id == "RG-CRYPTO-034" {
+			loaded, ok := catalogue.Rule(id)
+			if !ok || loaded.IntendedDefault != "critical" {
+				t.Errorf("Rule(%q).IntendedDefault = %q, %v; want critical", id, loaded.IntendedDefault, ok)
+			}
+		}
 		if title, _ := row["title"].(string); strings.TrimSpace(title) == "" {
 			t.Errorf("rule %q has no neutral title", id)
 		}
@@ -158,6 +167,66 @@ func TestCatalogue_ClassesMatchInventoryPolicy(t *testing.T) {
 	if got := catalogue.RSA(2048); got.Primitive != "pke" {
 		t.Errorf("RSA(2048) primitive = %q, want pke", got.Primitive)
 	}
+	wantCurveClasses := map[string]model.CryptoClass{
+		"P-224": model.CryptoClassClassicalPriority, "P-256": model.CryptoClassClassicalPriority,
+		"P-384": model.CryptoClassClassicalInterim, "P-521": model.CryptoClassClassicalInterim,
+		"secp256k1":       model.CryptoClassClassicalPriority,
+		"brainpoolP256r1": model.CryptoClassClassicalPriority,
+		"brainpoolP384r1": model.CryptoClassClassicalInterim,
+		"brainpoolP512r1": model.CryptoClassClassicalInterim,
+		"X25519":          model.CryptoClassClassicalPriority, "X448": model.CryptoClassClassicalPriority,
+		"Ed25519": model.CryptoClassClassicalPriority, "Ed448": model.CryptoClassClassicalPriority,
+	}
+	for _, row := range algorithmRowsForTest(t) {
+		if row.Curve == "" {
+			continue
+		}
+		want, exists := wantCurveClasses[row.Name]
+		if !exists {
+			t.Errorf("curve %q has no pinned class", row.Name)
+			continue
+		}
+		if row.Class != want {
+			t.Errorf("curve %q class = %q, want %q", row.Name, row.Class, want)
+		}
+		delete(wantCurveClasses, row.Name)
+	}
+	for name := range wantCurveClasses {
+		t.Errorf("curve %q is missing", name)
+	}
+	assertBands := func(name string, bands []sizeBand, want []struct {
+		min, max int
+		class    model.CryptoClass
+	}) {
+		t.Helper()
+		if len(bands) != len(want) {
+			t.Errorf("%s band count = %d, want %d", name, len(bands), len(want))
+			return
+		}
+		for i, band := range bands {
+			if band.MinKeyBits != want[i].min || band.MaxKeyBits != want[i].max || band.Class != want[i].class {
+				t.Errorf("%s band %d = %d..%d %q, want %d..%d %q", name, i, band.MinKeyBits, band.MaxKeyBits, band.Class,
+					want[i].min, want[i].max, want[i].class)
+			}
+		}
+	}
+	assertBands("RSA", catalogue.rsaSizeBands, []struct {
+		min, max int
+		class    model.CryptoClass
+	}{
+		{0, 1023, model.CryptoClassDeprecated}, {1024, 2047, model.CryptoClassDeprecated},
+		{2048, 3071, model.CryptoClassClassicalPriority}, {3072, 4095, model.CryptoClassClassicalInterim},
+		{4096, 7679, model.CryptoClassClassicalInterim}, {7680, 15359, model.CryptoClassClassicalInterim},
+		{15360, 0, model.CryptoClassClassicalInterim},
+	})
+	assertBands("DH", catalogue.dhSizeBands, []struct {
+		min, max int
+		class    model.CryptoClass
+	}{
+		{0, 1023, model.CryptoClassDeprecated}, {1024, 2047, model.CryptoClassDeprecated},
+		{2048, 3071, model.CryptoClassClassicalPriority}, {3072, 7679, model.CryptoClassClassicalPriority},
+		{7680, 15359, model.CryptoClassClassicalPriority}, {15360, 0, model.CryptoClassClassicalPriority},
+	})
 }
 
 func TestCatalogue_PrimitivesMatchCycloneDX16(t *testing.T) {
@@ -199,6 +268,7 @@ func TestCatalogue_OIDPathEntriesAreImplemented(t *testing.T) {
 	rows := data["algorithms"].([]any)
 	wantNotImplemented := map[string]bool{
 		"SLH-DSA": true, "SecP256r1MLKEM768": true, "X25519MLKEM768": true, "SecP384r1MLKEM1024": true,
+		"X-Wing": true, "mlkem768x25519-sha256": true,
 	}
 	gotNotImplemented := make(map[string]bool)
 	for _, value := range rows {
@@ -219,6 +289,19 @@ func TestCatalogue_OIDPathEntriesAreImplemented(t *testing.T) {
 	for name := range wantNotImplemented {
 		if !gotNotImplemented[name] {
 			t.Errorf("algorithm %q should remain not-implemented", name)
+		}
+	}
+	for _, row := range algorithmRowsForTest(t) {
+		switch row.Name {
+		case "X-Wing":
+			if row.Class != model.CryptoClassHybrid || row.Detection != "not-implemented" || row.DetectionNote == "" ||
+				row.Primitive != "combiner" || row.ClassicalSecurityBits != 128 || row.NISTQuantumLevel != 3 {
+				t.Errorf("X-Wing descriptor = %+v, want undetected hybrid combiner at 128 bits and level 3", row.AlgorithmDescriptor)
+			}
+		case "mlkem768x25519-sha256":
+			if row.Class != model.CryptoClassHybrid || row.Detection != "not-implemented" || row.DetectionNote == "" || row.Primitive != "key-agree" {
+				t.Errorf("SSH ML-KEM key exchange descriptor = %+v, want undetected hybrid key-agreement", row.AlgorithmDescriptor)
+			}
 		}
 	}
 }
@@ -251,6 +334,9 @@ func TestCatalogue_LibraryCapabilityDataIsWellFormed(t *testing.T) {
 					t.Errorf("negative capability for %q has no confirmed upper version", name)
 				}
 			}
+			if status == "yes" && len(stringValues(capability["provides"])) == 0 {
+				t.Errorf("positive capability for %q lists no provided algorithms", name)
+			}
 			for _, provided := range stringValues(capability["provides"]) {
 				if canonical[normalize(provided)] == "" {
 					t.Errorf("library %q provides non-catalogue algorithm %q", name, provided)
@@ -265,8 +351,25 @@ func TestCatalogue_LibraryCapabilityDataIsWellFormed(t *testing.T) {
 	}
 	for _, capability := range libraryCapabilities(t, libraries, "cryptography") {
 		if capability["version"] == "48.0.0" && (capability["pq_capable"] != "unknown" ||
-			!strings.Contains(stringField(capability, "evidence"), "Published wheels link OpenSSL 3.5; source builds depend on the linked OpenSSL.")) {
+			!strings.Contains(stringField(capability, "evidence"), "Published wheels link OpenSSL 3.5 or later; source builds depend on the linked OpenSSL.")) {
 			t.Errorf("cryptography 48.0.0 capability = %v, evidence %q; want unknown with build-specific evidence", capability["pq_capable"], capability["evidence"])
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "stdlib") {
+		if capability["version"] == "1.24.0" &&
+			stringField(capability, "evidence") != "Go 1.24 adds ML-KEM-768 and ML-KEM-1024 in crypto/mlkem, and X25519MLKEM768 in crypto/tls." {
+			t.Errorf("Go 1.24 evidence = %q, want package-specific locations", capability["evidence"])
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "golang.org/x/crypto") {
+		provided := stringValues(capability["provides"])
+		if !containsString(provided, "mlkem768x25519-sha256") || containsString(provided, "X25519MLKEM768") {
+			t.Errorf("x/crypto %s provides %v; want the SSH key exchange name", capability["version"], provided)
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "jose") {
+		if capability["version"] == "6.1.0" && !equalStrings(stringValues(capability["provides"]), []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
+			t.Errorf("jose 6.1.0 provides %v, want all ML-DSA parameter sets", capability["provides"])
 		}
 	}
 }
@@ -318,6 +421,11 @@ func TestCatalogue_LibraryRangesAndVersionExtraction(t *testing.T) {
 	for _, capability := range libraryCapabilities(t, libraries, "ring") {
 		if capability["version"] != "0.0.0" || capability["version_upper"] != "0.17.14" {
 			t.Errorf("ring negative range = %v..%v, want inclusive 0.0.0..0.17.14", capability["version"], capability["version_upper"])
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "libsodium-wrappers") {
+		if capability["version"] == "0.7.0" && !strings.Contains(stringField(capability, "source"), "tree/0.8.2/wrapper/symbols") {
+			t.Errorf("libsodium-wrappers negative row source = %q, want the 0.8.2 symbols tree", capability["source"])
 		}
 	}
 }
@@ -396,6 +504,27 @@ func TestCatalogue_PrimaryLibrarySourcesAreVersionSpecific(t *testing.T) {
 	}
 }
 
+func TestCatalogue_SSHKeyExchangeHasVersionedSource(t *testing.T) {
+	rows := algorithmRowsForTest(t)
+	catalogue := loadCatalogueForTest(t)
+	for _, row := range rows {
+		if row.Name != "mlkem768x25519-sha256" {
+			continue
+		}
+		for _, version := range []string{"v0.38.0", "v0.58.0"} {
+			want := "https://go.googlesource.com/crypto/+/refs/tags/" + version + "/ssh/mlkem.go"
+			if !strings.Contains(row.Source, want) {
+				t.Errorf("SSH key exchange source %q does not include %q", row.Source, want)
+			}
+		}
+		if descriptor, ok := catalogue.AlgorithmByName(row.Name); !ok || descriptor.Class != model.CryptoClassHybrid || descriptor.Primitive != "key-agree" {
+			t.Errorf("AlgorithmByName(%q) = %+v, %v; want the hybrid SSH key exchange", row.Name, descriptor, ok)
+		}
+		return
+	}
+	t.Error("SSH key exchange algorithm row is missing")
+}
+
 func TestCatalogue_LoadRejectsInvalidLibraryValues(t *testing.T) {
 	doc, algorithms, transition, libraries, signing := catalogueDocumentsForTest(t)
 	libraries.Libraries[2].Capabilities[0].PQCapable = "conditional"
@@ -407,6 +536,48 @@ func TestCatalogue_LoadRejectsInvalidLibraryValues(t *testing.T) {
 	libraries.Libraries[2].Capabilities[0].Provides = []string{"ML-KEM"}
 	if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
 		t.Error("newCatalogue accepted a provided algorithm outside the catalogue")
+	}
+
+	doc, algorithms, transition, libraries, signing = catalogueDocumentsForTest(t)
+	for i := range libraries.Libraries {
+		if libraries.Libraries[i].Name == "jose" {
+			libraries.Libraries[i].Capabilities[0].Provides = nil
+		}
+	}
+	if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
+		t.Error("newCatalogue accepted a positive capability without a provided algorithm")
+	}
+}
+
+func TestCatalogue_LoadRequiresEvidenceOrPolicyBasis(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*catalogueDocument, *signingDocument)
+	}{
+		{"signing mode", func(_ *catalogueDocument, signing *signingDocument) {
+			signing.Signing[0].Source = ""
+			signing.Signing[0].ConfirmedOn = ""
+		}},
+		{"signing scheme", func(_ *catalogueDocument, signing *signingDocument) {
+			signing.Signing[0].Schemes[0].Source = ""
+			signing.Signing[0].Schemes[0].ConfirmedOn = ""
+		}},
+		{"rule", func(doc *catalogueDocument, _ *signingDocument) {
+			for i := range doc.Rules {
+				if doc.Rules[i].ID == "RG-CRYPTO-032" {
+					doc.Rules[i].Source = ""
+					doc.Rules[i].ConfirmedOn = ""
+				}
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			doc, algorithms, transition, libraries, signing := catalogueDocumentsForTest(t)
+			test.mutate(&doc, &signing)
+			if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
+				t.Errorf("newCatalogue accepted %s without required source and date", test.name)
+			}
+		})
 	}
 }
 
@@ -464,7 +635,7 @@ func TestCatalogue_SigningModesDoNotClaimSignatures(t *testing.T) {
 			t.Errorf("signing mode %q produces_signature = %v, want false", mode, row["produces_signature"])
 		}
 		if row["note_template"] != wantNotes[mode] {
-			t.Errorf("signing mode %q note_template = %v, want section 12 text", mode, row["note_template"])
+			t.Errorf("signing mode %q note_template = %v, want the published signing note", mode, row["note_template"])
 		}
 		for _, schemeValue := range row["schemes"].([]any) {
 			scheme := schemeValue.(map[string]any)
@@ -517,7 +688,8 @@ func TestCatalogue_RequiredHashRowsAndNotes(t *testing.T) {
 	data := readCatalogueJSON(t, "rules.json")
 	want := map[string]string{
 		"self-signed-signature-not-rated": "The signature hash of a self-signed certificate is not rated.",
-		"encrypted":                       "Legacy encrypted PEM block types identify the key family; encrypted contents were not parsed.",
+		"encrypted":                       "For legacy encrypted PEM, the block type identifies the key family. Encrypted PKCS#8 leaves the key family unknown because its contents were not parsed.",
+		"not-parsed":                      "The object was recorded, but its contents were not parsed.",
 		"container-not-read":              "The file is a key or certificate container (PKCS#12 or Java keystore); its contents were not read.",
 	}
 	notes, ok := data["notes"].([]any)
@@ -537,6 +709,9 @@ func TestCatalogue_RequiredHashRowsAndNotes(t *testing.T) {
 	}
 	for code := range want {
 		t.Errorf("required note %q is missing", code)
+	}
+	if strings.Contains(strings.ToLower(catalogue.NoteText("not-parsed")), "container") {
+		t.Error("not-parsed note refers to a container")
 	}
 	if got := catalogue.NoteText("container-not-read"); got == "" {
 		t.Error("container note code has no public text")
@@ -784,8 +959,8 @@ func TestCatalogue_TransitionSelectionWithConstructedBands(t *testing.T) {
 		Source: "NIST IR 8547", SourceStatus: "final",
 		AppliesToClasses: []model.CryptoClass{model.CryptoClassClassicalPriority},
 		Bands: []transitionBand{
-			{ID: "signature", MinBits: 112, MaxBits: 127, Usage: "signature", DeprecatedAfter: 2029, DisallowedAfter: 2034},
 			{ID: "key-exchange", MinBits: 112, MaxBits: 127, Usage: "key-exchange", DeprecatedAfter: 2030, DisallowedAfter: 2035},
+			{ID: "signature", MinBits: 112, MaxBits: 127, Usage: "signature", DeprecatedAfter: 2029, DisallowedAfter: 2034},
 			{ID: "zero", MinBits: 128, Usage: "any"},
 		},
 	}
@@ -812,7 +987,7 @@ func TestCatalogue_TransitionSelectionWithConstructedBands(t *testing.T) {
 }
 
 func TestCatalogue_ExternalFactsHaveSourceAndDate(t *testing.T) {
-	for _, name := range []string{"algorithms.json", "transition.json", "libraries.json", "signing.json"} {
+	for _, name := range []string{"rules.json", "algorithms.json", "transition.json", "libraries.json", "signing.json"} {
 		data := readCatalogueJSON(t, name)
 		walkExternalFactRows(t, name, data)
 	}
@@ -891,8 +1066,8 @@ func TestCatalogue_PackageDoesNotImportNetwork(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, spec := range file.Imports {
-				importPath, err := strconv.Unquote(spec.Path.Value)
+			for _, importSpec := range file.Imports {
+				importPath, err := strconv.Unquote(importSpec.Path.Value)
 				if err != nil {
 					return err
 				}
@@ -956,6 +1131,32 @@ func walkExternalFactRows(t *testing.T, file string, data map[string]any) {
 	t.Helper()
 	var rows []any
 	switch file {
+	case "rules.json":
+		policyRules := map[string]bool{
+			"RG-CRYPTO-034": true, "RG-CRYPTO-040": true, "RG-CRYPTO-090": true,
+			"RG-CRYPTO-100": true, "RG-CRYPTO-110": true,
+		}
+		for _, key := range []string{"rules", "notes"} {
+			for _, value := range data[key].([]any) {
+				row := value.(map[string]any)
+				label := stringField(row, "id")
+				wantPolicy := policyRules[label]
+				if label == "" {
+					label = stringField(row, "code")
+					wantPolicy = true
+				}
+				if (stringField(row, "basis") == "policy") != wantPolicy {
+					t.Errorf("%s %q has basis %q, want policy=%t", file, label, stringField(row, "basis"), wantPolicy)
+				}
+				checkEvidenceOrPolicyRow(t, file, label, row, true)
+			}
+		}
+		for _, key := range []string{"bundle", "scope"} {
+			row := data[key].(map[string]any)
+			if stringField(row, "basis") != "policy" || stringField(row, "source") != "" || stringField(row, "confirmed_on") != "" {
+				t.Errorf("%s %s must be explicitly marked as policy data", file, key)
+			}
+		}
 	case "algorithms.json":
 		for _, key := range []string{"algorithms", "rsa_size_bands", "dh_size_bands", "hashes"} {
 			if values, ok := data[key].([]any); ok {
@@ -983,16 +1184,15 @@ func walkExternalFactRows(t *testing.T, file string, data map[string]any) {
 	case "signing.json":
 		for _, value := range data["signing"].([]any) {
 			row := value.(map[string]any)
-			if stringField(row, "source") != "" {
-				rows = append(rows, row)
+			schemes := row["schemes"].([]any)
+			label := stringField(row, "mode")
+			if (stringField(row, "basis") == "policy") != (label == "local") {
+				t.Errorf("%s %q has basis %q, want policy=%t", file, label, stringField(row, "basis"), label == "local")
 			}
-			if schemes, ok := row["schemes"].([]any); ok {
-				for _, schemeValue := range schemes {
-					scheme := schemeValue.(map[string]any)
-					if stringField(scheme, "source") != "" {
-						rows = append(rows, scheme)
-					}
-				}
+			checkEvidenceOrPolicyRow(t, file, label, row, len(schemes) == 0)
+			for _, schemeValue := range schemes {
+				scheme := schemeValue.(map[string]any)
+				checkEvidenceOrPolicyRow(t, file, label+" scheme", scheme, false)
 			}
 		}
 	}
@@ -1002,12 +1202,36 @@ func walkExternalFactRows(t *testing.T, file string, data map[string]any) {
 			t.Errorf("%s has an external fact row with type %T", file, value)
 			continue
 		}
-		if strings.TrimSpace(stringField(row, "source")) == "" {
-			t.Errorf("%s has an external fact row without source", file)
+		label := stringField(row, "name")
+		if label == "" {
+			label = stringField(row, "id")
 		}
-		if _, err := time.Parse("2006-01-02", stringField(row, "confirmed_on")); err != nil {
-			t.Errorf("%s has an external fact row with invalid confirmed_on %q", file, row["confirmed_on"])
+		checkEvidenceOrPolicyRow(t, file, label, row, false)
+	}
+}
+
+func checkEvidenceOrPolicyRow(t *testing.T, file, label string, row map[string]any, allowPolicy bool) {
+	t.Helper()
+	basis := stringField(row, "basis")
+	source := strings.TrimSpace(stringField(row, "source"))
+	confirmedOn := stringField(row, "confirmed_on")
+	if basis == "policy" {
+		if !allowPolicy {
+			t.Errorf("%s %q is policy data where external evidence is required", file, label)
 		}
+		if source != "" || confirmedOn != "" {
+			t.Errorf("%s %q has source metadata and a policy basis", file, label)
+		}
+		return
+	}
+	if basis != "" {
+		t.Errorf("%s %q has unsupported basis %q", file, label, basis)
+	}
+	if source == "" {
+		t.Errorf("%s %q has no source", file, label)
+	}
+	if _, err := time.Parse("2006-01-02", confirmedOn); err != nil {
+		t.Errorf("%s %q has invalid confirmed_on %q", file, label, confirmedOn)
 	}
 }
 
@@ -1051,6 +1275,15 @@ func equalStrings(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func primitiveEnum(value any) []string {

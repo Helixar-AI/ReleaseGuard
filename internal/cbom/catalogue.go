@@ -37,13 +37,14 @@ type Catalogue struct {
 
 // Rule describes how a class of cryptographic assets is classified.
 type Rule struct {
-	ID          string                  `json:"id"`
-	Version     int                     `json:"version"`
-	Class       model.CryptoClass       `json:"class"`
-	AppliesTo   []model.CryptoAssetKind `json:"applies_to"`
-	Usage       []model.CryptoUsage     `json:"usage"`
-	SeverityKey string                  `json:"severity_key"`
-	Title       string                  `json:"title"`
+	ID              string                  `json:"id"`
+	Version         int                     `json:"version"`
+	Class           model.CryptoClass       `json:"class"`
+	AppliesTo       []model.CryptoAssetKind `json:"applies_to"`
+	Usage           []model.CryptoUsage     `json:"usage"`
+	SeverityKey     string                  `json:"severity_key"`
+	IntendedDefault string                  `json:"intended_default,omitempty"`
+	Title           string                  `json:"title"`
 }
 
 // LibraryRow describes confirmed algorithm support for one package family.
@@ -74,8 +75,8 @@ type SigningScheme struct {
 	Algorithm   string `json:"algorithm"`
 	Hash        string `json:"hash"`
 	Role        string `json:"role"`
-	Source      string `json:"source,omitempty"`
-	ConfirmedOn string `json:"confirmed_on,omitempty"`
+	Source      string `json:"source"`
+	ConfirmedOn string `json:"confirmed_on"`
 }
 
 // SigningRow describes what a configured signing mode reports about signatures.
@@ -111,6 +112,7 @@ type catalogueDocument struct {
 
 type ruleData struct {
 	Rule
+	Basis       string `json:"basis,omitempty"`
 	Source      string `json:"source"`
 	ConfirmedOn string `json:"confirmed_on"`
 }
@@ -118,6 +120,7 @@ type ruleData struct {
 type noteData struct {
 	Code        string `json:"code"`
 	Text        string `json:"text"`
+	Basis       string `json:"basis,omitempty"`
 	Source      string `json:"source"`
 	ConfirmedOn string `json:"confirmed_on"`
 }
@@ -125,12 +128,14 @@ type noteData struct {
 type bundleData struct {
 	MinCertificates int     `json:"min_certificates"`
 	MinCAFraction   float64 `json:"min_ca_fraction"`
+	Basis           string  `json:"basis,omitempty"`
 	Source          string  `json:"source"`
 	ConfirmedOn     string  `json:"confirmed_on"`
 }
 
 type scopeData struct {
 	ScopeLists
+	Basis       string `json:"basis,omitempty"`
 	Source      string `json:"source"`
 	ConfirmedOn string `json:"confirmed_on"`
 }
@@ -202,6 +207,7 @@ type signingDocument struct {
 type signingData struct {
 	Mode string `json:"mode"`
 	SigningRow
+	Basis       string `json:"basis,omitempty"`
 	Source      string `json:"source"`
 	ConfirmedOn string `json:"confirmed_on"`
 }
@@ -239,6 +245,12 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 		len(doc.Scope.Limits) == 0 || len(doc.Scope.DoesNotProve) == 0 || doc.Scope.TransitionSentence == "" {
 		return nil, fmt.Errorf("catalogue scope lists are incomplete")
 	}
+	if err := validatePolicyMetadata("bundle settings", doc.Bundle.Basis, doc.Bundle.Source, doc.Bundle.ConfirmedOn); err != nil {
+		return nil, err
+	}
+	if err := validatePolicyMetadata("scope lists", doc.Scope.Basis, doc.Scope.Source, doc.Scope.ConfirmedOn); err != nil {
+		return nil, err
+	}
 	catalogue := &Catalogue{
 		version:        doc.CatalogueVersion,
 		rules:          make(map[string]Rule, len(doc.Rules)),
@@ -254,10 +266,8 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 		notes:          make(map[string]string, len(doc.Notes)),
 	}
 	for _, row := range doc.Rules {
-		if row.Source != "" || row.ConfirmedOn != "" {
-			if err := validateMetadata("rule "+row.ID, row.Source, row.ConfirmedOn); err != nil {
-				return nil, err
-			}
+		if err := validatePolicyMetadata("rule "+row.ID, row.Basis, row.Source, row.ConfirmedOn); err != nil {
+			return nil, err
 		}
 		rule := row.Rule
 		if rule.ID == "" || rule.Version < 1 || !validCryptoClass(rule.Class) || len(rule.AppliesTo) == 0 ||
@@ -371,10 +381,11 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 		catalogue.libraries[key] = cloneLibrary(row)
 	}
 	for _, row := range signing.Signing {
-		if row.Source != "" || row.ConfirmedOn != "" {
-			if err := validateMetadata("signing mode "+row.Mode, row.Source, row.ConfirmedOn); err != nil {
-				return nil, err
-			}
+		if len(row.Schemes) > 0 && row.Basis == "policy" {
+			return nil, fmt.Errorf("signing mode %q with schemes cannot use a policy basis", row.Mode)
+		}
+		if err := validatePolicyMetadata("signing mode "+row.Mode, row.Basis, row.Source, row.ConfirmedOn); err != nil {
+			return nil, err
 		}
 		if row.Mode == "" || row.NoteTemplate == "" {
 			return nil, fmt.Errorf("signing row has incomplete identity or note")
@@ -383,10 +394,8 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 			if scheme.Algorithm == "" || scheme.Hash == "" || scheme.Role == "" {
 				return nil, fmt.Errorf("signing mode %q has an incomplete scheme", row.Mode)
 			}
-			if scheme.Source != "" || scheme.ConfirmedOn != "" {
-				if err := validateMetadata("signing scheme "+scheme.Algorithm, scheme.Source, scheme.ConfirmedOn); err != nil {
-					return nil, err
-				}
+			if err := validateMetadata("signing scheme "+scheme.Algorithm, scheme.Source, scheme.ConfirmedOn); err != nil {
+				return nil, err
 			}
 		}
 		key := normalize(row.Mode)
@@ -396,10 +405,8 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 		catalogue.signing[key] = cloneSigningRow(row.SigningRow)
 	}
 	for _, note := range doc.Notes {
-		if note.Source != "" || note.ConfirmedOn != "" {
-			if err := validateMetadata("note "+note.Code, note.Source, note.ConfirmedOn); err != nil {
-				return nil, err
-			}
+		if err := validatePolicyMetadata("note "+note.Code, note.Basis, note.Source, note.ConfirmedOn); err != nil {
+			return nil, err
 		}
 		if note.Code == "" || note.Text == "" {
 			return nil, fmt.Errorf("catalogue note has incomplete identity or text")
@@ -458,6 +465,19 @@ func validateMetadata(label, source, confirmedOn string) error {
 		return fmt.Errorf("%s has invalid confirmation date %q", label, confirmedOn)
 	}
 	return nil
+}
+
+func validatePolicyMetadata(label, basis, source, confirmedOn string) error {
+	if basis == "policy" {
+		if source != "" || confirmedOn != "" {
+			return fmt.Errorf("%s has both a policy basis and external metadata", label)
+		}
+		return nil
+	}
+	if basis != "" {
+		return fmt.Errorf("%s has unsupported basis %q", label, basis)
+	}
+	return validateMetadata(label, source, confirmedOn)
 }
 
 func (c *Catalogue) addAlgorithmName(name string, descriptor model.AlgorithmDescriptor) error {
@@ -520,6 +540,9 @@ func validateLibraryCapability(name string, capability LibraryCapability, canoni
 	}
 	if capability.PQCapable != "yes" && capability.PQCapable != "no" && capability.PQCapable != "unknown" {
 		return fmt.Errorf("library capability %q has invalid pq_capable %q", name, capability.PQCapable)
+	}
+	if capability.PQCapable == "yes" && len(capability.Provides) == 0 {
+		return fmt.Errorf("positive library capability %q provides no algorithms", name)
 	}
 	if capability.PQCapable == "no" {
 		if capability.VersionUpper == "" {
