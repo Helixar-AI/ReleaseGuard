@@ -40,7 +40,11 @@ type certificateOIDInfo struct {
 
 func getParserCatalogue() *Catalogue {
 	parserCatalogueOnce.Do(func() {
-		parserCatalogue, _ = LoadCatalogue()
+		loaded, err := LoadCatalogue()
+		if err != nil || loaded == nil {
+			panic("embedded parser catalogue is unavailable")
+		}
+		parserCatalogue = loaded
 	})
 	return parserCatalogue
 }

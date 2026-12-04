@@ -46,13 +46,13 @@ func ParsePEM(data []byte) (objects []Parsed, limit string) {
 	if found || !hasEscapedPEM(data) {
 		return objects, limit
 	}
-	decoded, sourceOffsets := unescapeNewlines(data)
-	decoded, sourceOffsets = ensurePEMLineBoundaries(decoded, sourceOffsets, len(data))
-	objects, _, limit = parsePEMBlocks(decoded, sourceOffsets, data)
+	decoded, beginOffsets := unescapeNewlines(data)
+	decoded, beginOffsets = ensurePEMLineBoundaries(decoded, beginOffsets)
+	objects, _, limit = parsePEMBlocks(decoded, beginOffsets, data)
 	return objects, limit
 }
 
-func parsePEMBlocks(data []byte, sourceOffsets []int, source []byte) ([]Parsed, bool, string) {
+func parsePEMBlocks(data []byte, beginOffsets map[int]int, source []byte) ([]Parsed, bool, string) {
 	remaining := data
 	offset := 0
 	blockCount := 0
@@ -74,9 +74,9 @@ func parsePEMBlocks(data []byte, sourceOffsets []int, source []byte) ([]Parsed, 
 			blockStart += start
 		}
 		sourcePosition := blockStart
-		if sourceOffsets != nil {
-			if blockStart < len(sourceOffsets) {
-				sourcePosition = sourceOffsets[blockStart]
+		if beginOffsets != nil {
+			if originalPosition, ok := beginOffsets[blockStart]; ok {
+				sourcePosition = originalPosition
 			} else {
 				sourcePosition = len(source)
 			}
@@ -103,37 +103,40 @@ func hasEscapedPEM(data []byte) bool {
 	return bytes.Contains(data, []byte("-----"+"BEGIN ")) && bytes.Contains(data, []byte{'\\', 'n'})
 }
 
-func unescapeNewlines(data []byte) ([]byte, []int) {
+func unescapeNewlines(data []byte) ([]byte, map[int]int) {
 	decoded := make([]byte, 0, len(data))
-	sourceOffsets := make([]int, 0, len(data))
+	beginOffsets := make(map[int]int)
+	beginMarker := []byte("-----" + "BEGIN ")
 	for index := 0; index < len(data); index++ {
+		if bytes.HasPrefix(data[index:], beginMarker) {
+			beginOffsets[len(decoded)] = index
+		}
 		if data[index] == '\\' && index+1 < len(data) && data[index+1] == 'n' {
 			decoded = append(decoded, '\n')
-			sourceOffsets = append(sourceOffsets, index)
 			index++
 			continue
 		}
 		decoded = append(decoded, data[index])
-		sourceOffsets = append(sourceOffsets, index)
 	}
-	return decoded, sourceOffsets
+	return decoded, beginOffsets
 }
 
-func ensurePEMLineBoundaries(data []byte, sourceOffsets []int, sourceLength int) ([]byte, []int) {
+func ensurePEMLineBoundaries(data []byte, sourceBeginOffsets map[int]int) ([]byte, map[int]int) {
 	beginMarker := []byte("-----" + "BEGIN ")
 	endMarker := []byte("-----" + "END ")
 	endDashes := []byte("-----")
 	result := make([]byte, 0, len(data)+2)
-	resultOffsets := make([]int, 0, len(sourceOffsets)+2)
+	resultBeginOffsets := make(map[int]int, len(sourceBeginOffsets))
 	for index := 0; index < len(data); {
 		if bytes.HasPrefix(data[index:], beginMarker) {
 			if index > 0 && data[index-1] != '\n' {
 				result = append(result, '\n')
-				resultOffsets = append(resultOffsets, sourceOffsets[index])
 			}
-			result = append(result, data[index])
-			resultOffsets = append(resultOffsets, sourceOffsets[index])
-			index++
+			if sourcePosition, ok := sourceBeginOffsets[index]; ok {
+				resultBeginOffsets[len(result)] = sourcePosition
+			}
+			result = append(result, data[index:index+len(beginMarker)]...)
+			index += len(beginMarker)
 			continue
 		}
 		if bytes.HasPrefix(data[index:], endMarker) {
@@ -141,29 +144,22 @@ func ensurePEMLineBoundaries(data []byte, sourceOffsets []int, sourceLength int)
 			if closing >= 0 {
 				markerEnd := index + len(endMarker) + closing + len(endDashes)
 				result = append(result, data[index:markerEnd]...)
-				resultOffsets = append(resultOffsets, sourceOffsets[index:markerEnd]...)
 				if markerEnd < len(data) && data[markerEnd] != '\n' {
-					sourcePosition := sourceLength
-					if markerEnd < len(sourceOffsets) {
-						sourcePosition = sourceOffsets[markerEnd]
-					}
 					result = append(result, '\n')
-					resultOffsets = append(resultOffsets, sourcePosition)
 				}
 				index = markerEnd
 				continue
 			}
 		}
 		result = append(result, data[index])
-		resultOffsets = append(resultOffsets, sourceOffsets[index])
 		index++
 	}
-	return result, resultOffsets
+	return result, resultBeginOffsets
 }
 
 func parsePEMBlock(block *pem.Block, line int) (Parsed, bool) {
 	typeName := strings.ToUpper(strings.TrimSpace(block.Type))
-	if strings.Contains(strings.ToUpper(block.Headers["Proc-Type"]), "ENCRYPTED") {
+	if privateKeyPEMType(typeName) && strings.Contains(strings.ToUpper(block.Headers["Proc-Type"]), "ENCRYPTED") {
 		return unparsedPEMKey(typeName, line, true), true
 	}
 	switch typeName {
@@ -175,52 +171,63 @@ func parsePEMBlock(block *pem.Block, line int) (Parsed, bool) {
 			return Parsed{}, false
 		}
 		return parseCertificate(first, line, "pem")
-	case "RSA PRIVATE KEY":
+	case "RSA " + "PRIVATE KEY":
 		key, err := x509.
 			ParsePKCS1PrivateKey(block.Bytes)
 		if err != nil {
-			return Parsed{}, false
+			return unparsedPEMKey(typeName, line, false), true
 		}
 		return parsedPrivateKey(key, line, "PKCS#1"), true
-	case "EC PRIVATE KEY":
+	case "EC " + "PRIVATE KEY":
 		key, err := x509.
 			ParseECPrivateKey(block.Bytes)
 		if err != nil {
-			return Parsed{}, false
+			return unparsedPEMKey(typeName, line, false), true
 		}
 		return parsedPrivateKey(key, line, "SEC1"), true
-	case "PRIVATE KEY":
+	case "PRIVATE " + "KEY":
 		if parsed, ok := parsePKCS8PrivateKey(block.Bytes, line); ok {
 			return parsed, true
 		}
 		if encryptedPKCS8(block.Bytes) {
 			return encryptedPKCS8Parsed(line), true
 		}
-		return Parsed{}, false
-	case "ENCRYPTED PRIVATE KEY":
+		return unparsedPEMKey(typeName, line, false), true
+	case "ENCRYPTED " + "PRIVATE KEY":
 		return encryptedPKCS8Parsed(line), true
 	case "PUBLIC KEY":
-		return parsePKIXPublicKey(block.Bytes, line)
+		if parsed, ok := parsePKIXPublicKey(block.Bytes, line); ok {
+			return parsed, true
+		}
+		return unparsedPEMBlock(typeName, line, false), true
 	case "RSA PUBLIC KEY":
 		key, err := x509.
 			ParsePKCS1PublicKey(block.Bytes)
 		if err != nil {
-			return Parsed{}, false
+			return unparsedPEMBlock(typeName, line, false), true
 		}
 		return parsedPublicKey(key, nil, line, "PKCS#1"), true
 	case "DH PARAMETERS":
 		return parseDHParameters(block.Bytes, line)
-	case "DSA PRIVATE KEY":
+	case "DSA " + "PRIVATE KEY":
 		return unparsedPEMKey(typeName, line, false), true
+	case "PGP PRIVATE " + "KEY BLOCK", "PGP PUBLIC KEY " + "BLOCK":
+		return unparsedPEMBlock(typeName, line, false), true
 	}
 
 	if strings.Contains(typeName, "OPENSSH") && strings.Contains(typeName, "KEY") {
 		return unparsedPEMBlock(typeName, line, false), true
 	}
-	if strings.Contains(typeName, "PGP") || strings.Contains(typeName, "OPENPGP") {
-		return unparsedPEMBlock(typeName, line, false), true
-	}
 	return Parsed{}, false
+}
+
+func privateKeyPEMType(typeName string) bool {
+	switch typeName {
+	case "RSA " + "PRIVATE KEY", "EC " + "PRIVATE KEY", "DSA " + "PRIVATE KEY", "PRIVATE " + "KEY", "ENCRYPTED " + "PRIVATE KEY", "OPENSSH " + "PRIVATE KEY", "PGP PRIVATE " + "KEY BLOCK":
+		return true
+	default:
+		return false
+	}
 }
 
 // ParseDER identifies the first supported DER object in parser-precedence order.
@@ -513,12 +520,7 @@ func describePublicKey(key any) (string, model.AlgorithmDescriptor, int, string)
 		}
 		return "Ed25519", descriptor, ed25519.PublicKeySize * 8, descriptor.Curve
 	case *ecdh.PublicKey:
-		descriptor := model.AlgorithmDescriptor{Family: "x25519", Curve: "Curve25519"}
-		if catalogue != nil {
-			if found, ok := catalogue.AlgorithmByName("X25519"); ok {
-				descriptor = found
-			}
-		}
+		descriptor, _ := catalogue.AlgorithmByName("X25519")
 		return "X25519", descriptor, len(publicKey.Bytes()) * 8, descriptor.Curve
 	}
 	return "unknown", model.AlgorithmDescriptor{}, 0, ""
@@ -582,22 +584,15 @@ func familyFromPEMType(blockType string) (string, string, string) {
 	typeName := strings.ToUpper(strings.TrimSpace(blockType))
 	switch {
 	case strings.Contains(typeName, "RSA"):
-		format := "PKCS#1"
-		if strings.Contains(typeName, "PUBLIC") {
-			return AlgorithmFamilyRSA, "RSA", "PKCS#1"
-		}
-		return AlgorithmFamilyRSA, "RSA", format
+		return AlgorithmFamilyRSA, "RSA", "PKCS#1"
 	case strings.Contains(typeName, "EC "):
 		return AlgorithmFamilyECDSA, "ECDSA", "SEC1"
 	case strings.Contains(typeName, "DSA"):
 		return AlgorithmFamilyDSA, "DSA", "DSA"
 	case strings.Contains(typeName, "OPENSSH"):
-		return "openssh", "OpenSSH", "OpenSSH"
+		return "", "OpenSSH", "OpenSSH"
 	case strings.Contains(typeName, "PGP") || strings.Contains(typeName, "OPENPGP"):
-		if strings.Contains(typeName, "PUBLIC") {
-			return "openpgp", "OpenPGP", "OpenPGP"
-		}
-		return "openpgp", "OpenPGP", "OpenPGP"
+		return "", "OpenPGP", "OpenPGP"
 	default:
 		return "", blockType, blockType
 	}

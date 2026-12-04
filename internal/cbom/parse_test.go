@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,8 +23,8 @@ import (
 
 func TestParse_RSA2048Certificate(t *testing.T) {
 	key := cbomtest.GenRSA(t, 2048)
-	certificate, der := cbomtest.SelfSignedCert(t, key)
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "CERTIFICATE", der))
+	certificate, _, der := cbomtest.SelfSignedCert(t, key)
+	got := parseOnePEM(t, writePEMBytes(t, "CERTIFICATE", der))
 	if got.Kind != model.CryptoAssetCertificate || got.Family != AlgorithmFamilyRSA || got.Bits != 2048 {
 		t.Fatalf("certificate shape = kind %q, family %q, bits %d", got.Kind, got.Family, got.Bits)
 	}
@@ -47,7 +48,7 @@ func TestParse_P256PrivateKey_SEC1(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated ECDSA key: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "EC "+"PRIVATE KEY", der))
+	got := parseOnePEM(t, writePEMBytes(t, "EC "+"PRIVATE KEY", der))
 	assertKeyShape(t, got, AlgorithmFamilyECDSA, "P-256", 256, "SEC1")
 	assertSPKIFingerprint(t, got, key.Public())
 }
@@ -58,14 +59,14 @@ func TestParse_P256PrivateKey_PKCS8(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated ECDSA key: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PRIVATE "+"KEY", der))
+	got := parseOnePEM(t, writePEMBytes(t, "PRIVATE "+"KEY", der))
 	assertKeyShape(t, got, AlgorithmFamilyECDSA, "P-256", 256, "PKCS#8")
 	assertSPKIFingerprint(t, got, key.Public())
 }
 
 func TestParse_RSAPrivateKey_PKCS1(t *testing.T) {
 	key := cbomtest.GenRSA(t, 2048)
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "RSA "+"PRIVATE KEY", x509.MarshalPKCS1PrivateKey(key)))
+	got := parseOnePEM(t, writePEMBytes(t, "RSA "+"PRIVATE KEY", x509.MarshalPKCS1PrivateKey(key)))
 	assertKeyShape(t, got, AlgorithmFamilyRSA, "", 2048, "PKCS#1")
 	assertSPKIFingerprint(t, got, key.Public())
 }
@@ -76,7 +77,7 @@ func TestParse_Ed25519PrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated Ed25519 key: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PRIVATE "+"KEY", der))
+	got := parseOnePEM(t, writePEMBytes(t, "PRIVATE "+"KEY", der))
 	assertKeyShape(t, got, AlgorithmFamilyEd25519, "Ed25519", ed25519.SeedSize*8, "PKCS#8")
 	assertSPKIFingerprint(t, got, key.Public())
 }
@@ -87,8 +88,12 @@ func TestParse_X25519PrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated X25519 key: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PRIVATE "+"KEY", der))
-	assertKeyShape(t, got, "x25519", "Curve25519", 256, "PKCS#8")
+	descriptor, ok := loadCatalogueForTest(t).AlgorithmByName("X25519")
+	if !ok {
+		t.Fatal("catalogue does not contain X25519")
+	}
+	got := parseOnePEM(t, writePEMBytes(t, "PRIVATE "+"KEY", der))
+	assertKeyShape(t, got, descriptor.Family, "Curve25519", 256, "PKCS#8")
 	assertSPKIFingerprint(t, got, key.PublicKey())
 }
 
@@ -98,20 +103,20 @@ func TestParse_PublicKey_PKIX(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated public key: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PUBLIC "+"KEY", der))
+	got := parseOnePEM(t, writePEMBytes(t, "PUBLIC "+"KEY", der))
 	assertKeyShape(t, got, AlgorithmFamilyRSA, "", 2048, "PKIX")
 	assertSPKIFingerprint(t, got, key.Public())
 }
 
 func TestParse_PrivateKeyAndItsCertificateShareSPKIFingerprint(t *testing.T) {
 	key := cbomtest.GenECDSA(t, elliptic.P256())
-	certificate, der := cbomtest.SelfSignedCert(t, key)
+	certificate, _, der := cbomtest.SelfSignedCert(t, key)
 	privateDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatalf("marshal generated ECDSA key: %v", err)
 	}
-	private := parseOnePEM(t, cbomtest.WritePEM(t, "PRIVATE "+"KEY", privateDER))
-	cert := parseOnePEM(t, cbomtest.WritePEM(t, "CERTIFICATE", der))
+	private := parseOnePEM(t, writePEMBytes(t, "PRIVATE "+"KEY", privateDER))
+	cert := parseOnePEM(t, writePEMBytes(t, "CERTIFICATE", der))
 	if private.Fingerprint != fingerprint(model.FingerprintSchemeSHA256SPKI, certificate.RawSubjectPublicKeyInfo) ||
 		cert.Certificate == nil || cert.Certificate.SPKIFingerprint != private.Fingerprint.Value {
 		t.Fatal("private key and certificate do not share an SPKI fingerprint")
@@ -119,7 +124,7 @@ func TestParse_PrivateKeyAndItsCertificateShareSPKIFingerprint(t *testing.T) {
 }
 
 func TestParse_EncryptedPKCS8_NoteEncrypted(t *testing.T) {
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "ENCRYPTED "+"PRIVATE KEY", []byte("opaque encrypted data")))
+	got := parseOnePEM(t, writePEMBytes(t, "ENCRYPTED "+"PRIVATE KEY", []byte("opaque encrypted data")))
 	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteEncrypted || got.Key == nil || !got.Key.Encrypted || got.Key.Format != "PKCS#8" {
 		t.Fatal("encrypted PKCS#8 block was not recorded as encrypted")
 	}
@@ -130,12 +135,69 @@ func TestParse_EncryptedPKCS8_NoteEncrypted(t *testing.T) {
 
 func TestParse_LegacyEncryptedPEM_FamilyFromBlockType(t *testing.T) {
 	headers := map[string]string{"Proc-Type": "4,ENCRYPTED"}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "RSA "+"PRIVATE KEY", []byte("opaque encrypted data"), headers))
+	got := parseOnePEM(t, writePEMBytes(t, "RSA "+"PRIVATE KEY", []byte("opaque encrypted data"), headers))
 	if got.Kind != model.CryptoAssetPrivateKey || got.Family != AlgorithmFamilyRSA || got.Note != model.CryptoNoteEncrypted {
 		t.Fatalf("encrypted legacy block = kind %q, family %q, note %q", got.Kind, got.Family, got.Note)
 	}
 	if got.Key == nil || !got.Key.Encrypted || got.Fingerprint.Scheme != model.FingerprintSchemeNone {
 		t.Fatal("encrypted legacy key metadata is incomplete")
+	}
+}
+
+func TestParse_LegacyEncryptedCertificateIsNotPrivateKey(t *testing.T) {
+	_, key := cbomtest.GenEd25519(t)
+	_, _, der := cbomtest.SelfSignedCert(t, key)
+	headers := map[string]string{"Proc-Type": "4,ENCRYPTED"}
+	got := parseOnePEM(t, writePEMBytes(t, "CERTIFICATE", der, headers))
+	if got.Kind != model.CryptoAssetCertificate || got.Certificate == nil || got.Note != "" {
+		t.Fatalf("encrypted-header certificate = kind %q, certificate %v, note %q", got.Kind, got.Certificate != nil, got.Note)
+	}
+}
+
+func TestParse_CorruptRecognizedKeyBlocksAreRecorded(t *testing.T) {
+	cases := []struct {
+		blockType string
+		kind      model.CryptoAssetKind
+		family    string
+	}{
+		{"RSA " + "PRIVATE KEY", model.CryptoAssetPrivateKey, AlgorithmFamilyRSA},
+		{"EC " + "PRIVATE KEY", model.CryptoAssetPrivateKey, AlgorithmFamilyECDSA},
+		{"DSA " + "PRIVATE KEY", model.CryptoAssetPrivateKey, AlgorithmFamilyDSA},
+		{"PRIVATE " + "KEY", model.CryptoAssetPrivateKey, ""},
+		{"PUBLIC " + "KEY", model.CryptoAssetPublicKey, ""},
+		{"RSA PUBLIC " + "KEY", model.CryptoAssetPublicKey, AlgorithmFamilyRSA},
+	}
+	for _, test := range cases {
+		t.Run(test.blockType, func(t *testing.T) {
+			objects, limit := ParsePEM(writePEMBytes(t, test.blockType, []byte("corrupt")))
+			if limit != "" || len(objects) != 1 {
+				t.Fatalf("corrupt key block produced %d objects, limit %q", len(objects), limit)
+			}
+			got := objects[0]
+			if got.Kind != test.kind || got.Family != test.family || got.Note != model.CryptoNoteNotParsed ||
+				got.Fingerprint.Scheme != model.FingerprintSchemeNone || got.Fingerprint.Value != "" || got.Key == nil {
+				t.Fatalf("corrupt key metadata = kind %q, family %q, note %q, fingerprint %q", got.Kind, got.Family, got.Note, got.Fingerprint.Scheme)
+			}
+		})
+	}
+}
+
+func TestParse_UnsupportedSEC1CurveIsRecorded(t *testing.T) {
+	descriptor, ok := loadCatalogueForTest(t).AlgorithmByName("brainpoolP256r1")
+	if !ok || descriptor.OID == "" {
+		t.Fatal("catalogue does not contain the unsupported test curve")
+	}
+	der, err := asn1.Marshal(struct {
+		Version       int
+		PrivateKey    []byte
+		NamedCurveOID asn1.ObjectIdentifier `asn1:"optional,explicit,tag:0"`
+	}{Version: 1, PrivateKey: []byte{1}, NamedCurveOID: mustOID(t, descriptor.OID)})
+	if err != nil {
+		t.Fatalf("marshal unsupported SEC1 key: %v", err)
+	}
+	got := parseOnePEM(t, writePEMBytes(t, "EC "+"PRIVATE KEY", der))
+	if got.Kind != model.CryptoAssetPrivateKey || got.Family != AlgorithmFamilyECDSA || got.Note != model.CryptoNoteNotParsed || got.Fingerprint.Scheme != model.FingerprintSchemeNone {
+		t.Fatalf("unsupported SEC1 key = kind %q, family %q, note %q", got.Kind, got.Family, got.Note)
 	}
 }
 
@@ -181,8 +243,8 @@ func TestParse_PKCS8OIDFamiliesResolveThroughCatalogue(t *testing.T) {
 }
 
 func TestParse_OpenSSHBlock_RecordedNotParsed(t *testing.T) {
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "OPENSSH PRIVATE KEY", []byte("opaque data")))
-	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteNotParsed || got.Key == nil {
+	got := parseOnePEM(t, writePEMBytes(t, "OPENSSH "+"PRIVATE KEY", []byte("opaque data")))
+	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteNotParsed || got.Key == nil || got.Family != "" || got.Key.Format != "OpenSSH" {
 		t.Fatal("OpenSSH block was not recorded as an unparsed private key")
 	}
 	if got.Fingerprint.Scheme != model.FingerprintSchemeNone || got.Fingerprint.Value != "" {
@@ -191,28 +253,39 @@ func TestParse_OpenSSHBlock_RecordedNotParsed(t *testing.T) {
 }
 
 func TestParse_OpenPGPBlock_RecordedNotParsed(t *testing.T) {
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PGP PRIVATE KEY BLOCK", []byte("opaque data")))
-	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteNotParsed {
+	got := parseOnePEM(t, writePEMBytes(t, "PGP PRIVATE "+"KEY BLOCK", []byte("opaque data")))
+	if got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteNotParsed || got.Family != "" || got.Key == nil || got.Key.Format != "OpenPGP" {
 		t.Fatal("OpenPGP block was not recorded as an unparsed private key")
 	}
 }
 
 func TestParse_OpenPGPPublicBlock_RecordedNotParsed(t *testing.T) {
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "PGP PUBLIC KEY BLOCK", []byte("opaque data")))
-	if got.Kind != model.CryptoAssetPublicKey || got.Note != model.CryptoNoteNotParsed {
+	got := parseOnePEM(t, writePEMBytes(t, "PGP PUBLIC KEY BLOCK", []byte("opaque data")))
+	if got.Kind != model.CryptoAssetPublicKey || got.Note != model.CryptoNoteNotParsed || got.Family != "" || got.Key == nil || got.Key.Format != "OpenPGP" {
 		t.Fatal("OpenPGP public block was not recorded as an unparsed public key")
+	}
+}
+
+func TestParse_OnlyOpenPGPKeyBlocksAreRecorded(t *testing.T) {
+	for _, blockType := range []string{"PGP SIGNATURE", "PGP MESSAGE"} {
+		t.Run(blockType, func(t *testing.T) {
+			objects, limit := ParsePEM(writePEMBytes(t, blockType, []byte("opaque data")))
+			if limit != "" || len(objects) != 0 {
+				t.Fatalf("non-key OpenPGP block produced %d objects, limit %q", len(objects), limit)
+			}
+		})
 	}
 }
 
 func TestParse_TrustedCertificateBlock_FirstElementOnly(t *testing.T) {
 	_, key := cbomtest.GenEd25519(t)
-	certificate, der := cbomtest.SelfSignedCert(t, key)
+	certificate, _, der := cbomtest.SelfSignedCert(t, key)
 	trailer, err := asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassUniversal, Tag: asn1.TagUTF8String, Bytes: []byte("auxiliary data")}})
 	if err != nil {
 		t.Fatalf("marshal certificate trailer: %v", err)
 	}
 	trusted := append(append([]byte(nil), der...), trailer...)
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "TRUSTED CERTIFICATE", trusted))
+	got := parseOnePEM(t, writePEMBytes(t, "TRUSTED CERTIFICATE", trusted))
 	if got.Fingerprint != fingerprint(model.FingerprintSchemeSHA256Cert, certificate.Raw) {
 		t.Fatal("trusted certificate fingerprint includes trailing auxiliary data")
 	}
@@ -227,7 +300,7 @@ func TestParse_DHParameters_SizeAndFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal DH parameters: %v", err)
 	}
-	got := parseOnePEM(t, cbomtest.WritePEM(t, "DH PARAMETERS", der))
+	got := parseOnePEM(t, writePEMBytes(t, "DH PARAMETERS", der))
 	if got.Kind != model.CryptoAssetParameters || got.Family != AlgorithmFamilyDiffieHellman || got.Bits != 2048 {
 		t.Fatalf("DH parameter shape = kind %q, family %q, bits %d", got.Kind, got.Family, got.Bits)
 	}
@@ -238,8 +311,8 @@ func TestParse_DHParameters_SizeAndFingerprint(t *testing.T) {
 
 func TestParse_PEMInsideOtherText_LineNumbers(t *testing.T) {
 	_, key := cbomtest.GenEd25519(t)
-	_, der := cbomtest.SelfSignedCert(t, key)
-	raw := append([]byte("first line\nsecond line\n"), cbomtest.WritePEM(t, "CERTIFICATE", der)...)
+	_, _, der := cbomtest.SelfSignedCert(t, key)
+	raw := append([]byte("first line\nsecond line\n"), writePEMBytes(t, "CERTIFICATE", der)...)
 	objects, limit := ParsePEM(raw)
 	if limit != "" || len(objects) != 1 || objects[0].Line != 3 {
 		t.Fatalf("PEM location = %d objects, line %d, limit %q", len(objects), lineOf(objects), limit)
@@ -248,7 +321,7 @@ func TestParse_PEMInsideOtherText_LineNumbers(t *testing.T) {
 
 func TestParse_EscapedPEM_FallbackOnly_LineOfContainingString(t *testing.T) {
 	_, key := cbomtest.GenEd25519(t)
-	_, der := cbomtest.SelfSignedCert(t, key)
+	_, _, der := cbomtest.SelfSignedCert(t, key)
 	encoded := base64.StdEncoding.EncodeToString(der)
 	raw := []byte(`{"value":"-----BEGIN ` + "CERTIFICATE-----\\n" + encoded + `\n-----END ` + "CERTIFICATE-----" + `"}`)
 	objects, limit := ParsePEM(raw)
@@ -259,25 +332,51 @@ func TestParse_EscapedPEM_FallbackOnly_LineOfContainingString(t *testing.T) {
 
 func TestParse_EscapedPassNotRunWhenRawPassFindsBlocks(t *testing.T) {
 	_, key := cbomtest.GenEd25519(t)
-	_, der := cbomtest.SelfSignedCert(t, key)
-	rawBlock := cbomtest.WritePEM(t, "CERTIFICATE", der)
-	escaped := []byte(`-----BEGIN ` + "CERTIFICATE-----\\n" + base64.StdEncoding.EncodeToString(der) + `\\n-----END ` + "CERTIFICATE-----")
-	objects, limit := ParsePEM(append(append(rawBlock, '\n'), escaped...))
-	if limit != "" || len(objects) != 1 {
-		t.Fatalf("fallback pass produced %d objects, limit %q", len(objects), limit)
+	_, _, der := cbomtest.SelfSignedCert(t, key)
+	rawBlock := writePEMBytes(t, "CERTIFICATE", der)
+	escaped := []byte(`-----BEGIN ` + "CERTIFICATE-----\\n" + base64.StdEncoding.EncodeToString(der) + `\n-----END ` + "CERTIFICATE-----")
+	prefix := []byte("prefix\n")
+	wantLine := 1 + bytes.Count(prefix, []byte{'\n'})
+	data := append(append([]byte(nil), prefix...), rawBlock...)
+	data = append(data, '\n')
+	data = append(data, escaped...)
+	objects, limit := ParsePEM(data)
+	if limit != "" || len(objects) != 1 || objects[0].Line != wantLine {
+		gotLine := 0
+		if len(objects) > 0 {
+			gotLine = objects[0].Line
+		}
+		t.Fatalf("fallback pass produced %d objects at line %d, want line %d, limit %q", len(objects), gotLine, wantLine, limit)
+	}
+}
+
+func TestParse_EscapedFallbackAllocationIsBounded(t *testing.T) {
+	const bodySize = 2 << 20
+	data := make([]byte, 0, bodySize+64)
+	data = append(data, []byte("-----BEGIN UNKNOWN-----")...)
+	data = append(data, bytes.Repeat([]byte("x"), bodySize)...)
+	data = append(data, []byte(`\n`)...)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	ParsePEM(data)
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	if allocated > uint64(len(data))*8 {
+		t.Fatalf("escaped fallback allocated %d bytes for %d input bytes", allocated, len(data))
 	}
 }
 
 func TestParseDER_Certificate(t *testing.T) {
 	key := cbomtest.GenRSA(t, 2048)
-	certificate, der := cbomtest.SelfSignedCert(t, key)
+	certificate, _, der := cbomtest.SelfSignedCert(t, key)
 	got, ok := ParseDER(der)
 	if !ok || got.Kind != model.CryptoAssetCertificate || got.Fingerprint != fingerprint(model.FingerprintSchemeSHA256Cert, certificate.Raw) {
 		t.Fatal("DER certificate was not parsed")
 	}
 }
 
-func TestParseDER_TryOrder_PKCS8BeforePKCS1(t *testing.T) {
+func TestParseDER_PKCS8RSAFormat(t *testing.T) {
 	key := cbomtest.GenRSA(t, 2048)
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -307,7 +406,7 @@ func TestParseDER_EncryptedPKCS8_NoteEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal encrypted key envelope: %v", err)
 	}
-	got, ok := ParseDER(cbomtest.WriteDER(t, der))
+	got, ok := ParseDER(writeDERBytes(t, der))
 	if !ok || got.Kind != model.CryptoAssetPrivateKey || got.Note != model.CryptoNoteEncrypted || got.Key == nil || !got.Key.Encrypted || got.Key.Format != "PKCS#8" {
 		t.Fatal("encrypted DER key was not recorded with an encrypted note")
 	}
@@ -315,20 +414,28 @@ func TestParseDER_EncryptedPKCS8_NoteEncrypted(t *testing.T) {
 
 func TestParse_BlockLimit(t *testing.T) {
 	var data bytes.Buffer
-	block := &pem.Block{Type: "NOTICE", Bytes: []byte("x")}
+	_, key := cbomtest.GenEd25519(t)
+	_, _, der := cbomtest.SelfSignedCert(t, key)
+	block := &pem.Block{Type: "CERTIFICATE", Bytes: der}
 	for range 1001 {
 		if err := pem.Encode(&data, block); err != nil {
 			t.Fatalf("encode test block: %v", err)
 		}
 	}
 	objects, limit := ParsePEM(data.Bytes())
-	if len(objects) != 0 || limit != "block-limit" {
+	if len(objects) != 1000 || limit != "block-limit" {
 		t.Fatalf("block limit = %d objects, %q", len(objects), limit)
 	}
 }
 
+func TestParserCatalogueIsLoaded(t *testing.T) {
+	if getParserCatalogue() == nil {
+		t.Fatal("parser catalogue is nil")
+	}
+}
+
 func TestParse_BlockTooLarge(t *testing.T) {
-	data := cbomtest.WritePEM(t, "NOTICE", bytes.Repeat([]byte("x"), (1<<20)+1))
+	data := writePEMBytes(t, "NOTICE", bytes.Repeat([]byte("x"), (1<<20)+1))
 	objects, limit := ParsePEM(data)
 	if len(objects) != 0 || limit != "block-too-large" {
 		t.Fatalf("large block = %d objects, %q", len(objects), limit)
@@ -341,7 +448,7 @@ func TestParse_ResultContainsNoPrivateBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated RSA key: %v", err)
 	}
-	objects, _ := ParsePEM(cbomtest.WritePEM(t, "PRIVATE "+"KEY", privateDER))
+	objects, _ := ParsePEM(writePEMBytes(t, "PRIVATE "+"KEY", privateDER))
 	if len(objects) != 1 {
 		t.Fatalf("parsed %d key objects", len(objects))
 	}
@@ -365,7 +472,7 @@ func TestParse_ResultContainsNoPrivateBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal generated Ed25519 key: %v", err)
 	}
-	edObjects, _ := ParsePEM(cbomtest.WritePEM(t, "PRIVATE "+"KEY", edPrivateDER))
+	edObjects, _ := ParsePEM(writePEMBytes(t, "PRIVATE "+"KEY", edPrivateDER))
 	if len(edObjects) != 1 || cbomtest.ScanForNeedles(
 		fmt.Sprintf("%#v", edObjects[0]),
 		cbomtest.LeakNeedles(edPrivateDER, edKey, []byte(fmt.Sprintf("%#v", edKey))),
@@ -406,6 +513,18 @@ func parseOnePEM(t *testing.T, data []byte) Parsed {
 		t.Fatalf("PEM parser returned %d objects", len(objects))
 	}
 	return objects[0]
+}
+
+func writePEMBytes(t testing.TB, blockType string, body []byte, headers ...map[string]string) []byte {
+	t.Helper()
+	_, data := cbomtest.WritePEM(t, blockType, body, headers...)
+	return data
+}
+
+func writeDERBytes(t testing.TB, data []byte) []byte {
+	t.Helper()
+	_, copyOfData := cbomtest.WriteDER(t, data)
+	return copyOfData
 }
 
 func assertKeyShape(t *testing.T, got Parsed, family, curve string, bits int, format string) {
