@@ -1,181 +1,277 @@
 {
-  "version": "1.0.0",
+  "catalogue_version": "1.0.0",
   "rules": [
     {
-      "id": "CRYPTO-001",
+      "id": "RG-CRYPTO-001",
       "version": 1,
       "class": "post-quantum",
       "applies_to": [
         "certificate",
         "private-key",
-        "public-key",
-        "parameters",
-        "library",
-        "signing-scheme",
-        "protocol"
+        "public-key"
       ],
-      "usage": "undetermined",
-      "severity_key": "info",
-      "title": "Post-quantum algorithm",
+      "usage": [
+        "any"
+      ],
+      "severity_key": "post_quantum",
+      "title": "Post-quantum asset",
       "source": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
     {
-      "id": "CRYPTO-002",
+      "id": "RG-CRYPTO-002",
       "version": 1,
       "class": "hybrid",
       "applies_to": [
         "certificate",
-        "public-key",
-        "protocol"
+        "private-key",
+        "public-key"
       ],
-      "usage": "undetermined",
-      "severity_key": "info",
-      "title": "Hybrid algorithm",
+      "usage": [
+        "any"
+      ],
+      "severity_key": "hybrid",
+      "title": "Hybrid asset",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt https://www.iana.org/assignments/tls-parameters/tls-parameters-8.csv",
       "confirmed_on": "2026-12-04"
     },
     {
-      "id": "CRYPTO-003",
+      "id": "RG-CRYPTO-010",
       "version": 1,
       "class": "classical-interim",
       "applies_to": [
         "certificate",
         "private-key",
-        "public-key",
-        "parameters",
-        "protocol"
+        "public-key"
       ],
-      "usage": "undetermined",
-      "severity_key": "medium",
-      "title": "Classical algorithm with 112 to 127 bits of strength",
+      "usage": [
+        "any"
+      ],
+      "severity_key": "classical_interim",
+      "title": "Classical interim asset",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
     {
-      "id": "CRYPTO-004",
+      "id": "RG-CRYPTO-020",
+      "version": 1,
+      "class": "classical-priority",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key"
+      ],
+      "usage": [
+        "signature",
+        "undetermined"
+      ],
+      "severity_key": "classical_priority_signature",
+      "title": "Classical priority signature use",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "RG-CRYPTO-021",
       "version": 1,
       "class": "classical-priority",
       "applies_to": [
         "certificate",
         "private-key",
         "public-key",
-        "parameters",
-        "protocol"
+        "parameters"
       ],
-      "usage": "undetermined",
-      "severity_key": "high",
-      "title": "Classical algorithm with at least 128 bits of strength",
+      "usage": [
+        "key-exchange"
+      ],
+      "severity_key": "classical_priority_key_exchange",
+      "title": "Classical priority key exchange",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
     {
-      "id": "CRYPTO-005",
+      "id": "RG-CRYPTO-030",
       "version": 1,
       "class": "deprecated",
       "applies_to": [
         "certificate",
         "private-key",
-        "public-key",
-        "parameters",
-        "library",
-        "signing-scheme",
-        "protocol"
+        "public-key"
       ],
-      "usage": "undetermined",
-      "severity_key": "high",
-      "title": "Deprecated cryptographic algorithm",
+      "usage": [
+        "any"
+      ],
+      "severity_key": "deprecated",
+      "title": "RSA key below 2048 bits",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
     {
-      "id": "CRYPTO-006",
+      "id": "RG-CRYPTO-031",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key"
+      ],
+      "usage": [
+        "any"
+      ],
+      "severity_key": "deprecated",
+      "title": "DSA key",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "RG-CRYPTO-032",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "certificate"
+      ],
+      "usage": [
+        "any"
+      ],
+      "severity_key": "deprecated",
+      "title": "Certificate signed with a deprecated hash",
+      "source": "https://www.rfc-editor.org/rfc/rfc6151.txt https://www.rfc-editor.org/rfc/rfc6149.txt https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "RG-CRYPTO-033",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "protocol"
+      ],
+      "usage": [
+        "not-applicable"
+      ],
+      "severity_key": "deprecated",
+      "title": "TLS protocol below version 1.2",
+      "source": "https://www.rfc-editor.org/rfc/rfc5246.txt https://www.rfc-editor.org/rfc/rfc8446.txt",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "RG-CRYPTO-034",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "protocol"
+      ],
+      "usage": [
+        "not-applicable"
+      ],
+      "severity_key": "none",
+      "title": "JWT algorithm value none"
+    },
+    {
+      "id": "RG-CRYPTO-035",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "parameters"
+      ],
+      "usage": [
+        "key-exchange"
+      ],
+      "severity_key": "deprecated",
+      "title": "DH parameters below 2048 bits",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "RG-CRYPTO-040",
+      "version": 1,
+      "class": "none",
+      "applies_to": [
+        "certificate-bundle"
+      ],
+      "usage": [
+        "not-applicable"
+      ],
+      "severity_key": "ca_bundle",
+      "title": "Certificate bundle"
+    },
+    {
+      "id": "RG-CRYPTO-090",
       "version": 1,
       "class": "unclassified",
       "applies_to": [
         "certificate",
         "private-key",
-        "public-key",
-        "parameters",
-        "library",
-        "signing-scheme",
-        "protocol"
+        "public-key"
       ],
-      "usage": "undetermined",
-      "severity_key": "info",
-      "title": "Algorithm classification unavailable",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "usage": [
+        "undetermined"
+      ],
+      "severity_key": "unclassified",
+      "title": "Algorithm classification unavailable"
     },
     {
-      "id": "CRYPTO-007",
+      "id": "RG-CRYPTO-100",
       "version": 1,
       "class": "none",
       "applies_to": [
-        "certificate",
-        "private-key",
-        "public-key",
-        "parameters",
-        "library",
-        "signing-scheme",
-        "protocol"
+        "library"
       ],
-      "usage": "not-applicable",
-      "severity_key": "info",
-      "title": "No cryptographic algorithm",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "usage": [
+        "not-applicable"
+      ],
+      "severity_key": "none",
+      "title": "Library capability"
+    },
+    {
+      "id": "RG-CRYPTO-110",
+      "version": 1,
+      "class": "none",
+      "applies_to": [
+        "signing-scheme"
+      ],
+      "usage": [
+        "not-applicable"
+      ],
+      "severity_key": "none",
+      "title": "Signing mode"
     }
   ],
   "notes": [
     {
       "code": "usage-undetermined",
-      "text": "The asset's purpose could not be determined from the available data.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The asset's purpose could not be determined from the available data."
     },
     {
       "code": "size-unknown",
-      "text": "The key size was not available to the parser.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The key size was not available to the parser."
     },
     {
       "code": "signer-key-size-unknown",
-      "text": "The signer key size was not available; the signature is rated by its hash.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The signer key size was not available; the signature is rated by its hash."
     },
     {
       "code": "encrypted",
-      "text": "The private key is encrypted and its algorithm could not be determined.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "Legacy encrypted PEM block types identify the key family; encrypted contents were not parsed."
     },
     {
       "code": "not-parsed",
-      "text": "The container is recorded without parsing its contents.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The container is recorded without parsing its contents."
+    },
+    {
+      "code": "container-not-read",
+      "text": "The file is a key or certificate container (PKCS#12 or Java keystore); its contents were not read."
     },
     {
       "code": "self-signed-signature-not-rated",
-      "text": "A self-signed certificate signature is not rated as a trusted signature.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The signature hash of a self-signed certificate is not rated."
     },
     {
       "code": "detection-not-implemented",
-      "text": "The catalogue includes this algorithm, but the current parser does not identify it.",
-      "source": "inventory catalogue policy",
-      "confirmed_on": "2026-12-04"
+      "text": "The catalogue includes this algorithm, but the current parser does not identify it."
     }
   ],
   "bundle": {
-    "min_certificates": 10,
-    "min_ca_fraction": 0.8,
-    "source": "inventory bundle policy",
-    "confirmed_on": "2026-12-04"
+    "min_certificates": 5,
+    "min_ca_fraction": 0.8
   },
   "scope": {
     "checked": [
@@ -205,8 +301,6 @@
     "does_not_prove": [
       "This inventory does not prove that a listed algorithm is used, that an unlisted algorithm is absent, or that any key or certificate is valid or trusted. A library entry states what the library version implements, not what the release calls."
     ],
-    "transition_sentence": "Classical public-key algorithms listed here are quantum-vulnerable and published guidance sets transition dates (source and status: {transition_source}).",
-    "source": "inventory scope declaration",
-    "confirmed_on": "2026-12-04"
+    "transition_sentence": "Classical public-key algorithms listed here are quantum-vulnerable and published guidance sets transition dates (source and status: {transition_source})."
   }
 }

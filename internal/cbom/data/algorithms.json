@@ -3,44 +3,41 @@
     {
       "name": "ML-KEM-512",
       "family": "ml-kem",
-      "primitive": "key-encapsulation",
+      "primitive": "kem",
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.4.1",
-      "parameter_set": "ML-KEM-512",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "ML-KEM-512"
     },
     {
       "name": "ML-KEM-768",
       "family": "ml-kem",
-      "primitive": "key-encapsulation",
+      "primitive": "kem",
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.4.2",
-      "parameter_set": "ML-KEM-768",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "ML-KEM-768"
     },
     {
       "name": "ML-KEM-1024",
       "family": "ml-kem",
-      "primitive": "key-encapsulation",
+      "primitive": "kem",
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.4.3",
-      "parameter_set": "ML-KEM-1024",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "ML-KEM-1024"
     },
     {
       "name": "ML-DSA-44",
@@ -139,12 +136,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.20",
-      "parameter_set": "SHA2-128s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-128s"
     },
     {
       "name": "SLH-DSA-SHA2-128f",
@@ -153,12 +149,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.21",
-      "parameter_set": "SHA2-128f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-128f"
     },
     {
       "name": "SLH-DSA-SHA2-192s",
@@ -167,12 +162,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.22",
-      "parameter_set": "SHA2-192s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-192s"
     },
     {
       "name": "SLH-DSA-SHA2-192f",
@@ -181,12 +175,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.23",
-      "parameter_set": "SHA2-192f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-192f"
     },
     {
       "name": "SLH-DSA-SHA2-256s",
@@ -195,12 +188,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.24",
-      "parameter_set": "SHA2-256s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-256s"
     },
     {
       "name": "SLH-DSA-SHA2-256f",
@@ -209,12 +201,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.25",
-      "parameter_set": "SHA2-256f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHA2-256f"
     },
     {
       "name": "SLH-DSA-SHAKE-128s",
@@ -223,12 +214,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.26",
-      "parameter_set": "SHAKE-128s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-128s"
     },
     {
       "name": "SLH-DSA-SHAKE-128f",
@@ -237,12 +227,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.27",
-      "parameter_set": "SHAKE-128f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-128f"
     },
     {
       "name": "SLH-DSA-SHAKE-192s",
@@ -251,12 +240,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.28",
-      "parameter_set": "SHAKE-192s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-192s"
     },
     {
       "name": "SLH-DSA-SHAKE-192f",
@@ -265,12 +253,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.29",
-      "parameter_set": "SHAKE-192f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-192f"
     },
     {
       "name": "SLH-DSA-SHAKE-256s",
@@ -279,12 +266,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.30",
-      "parameter_set": "SHAKE-256s",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-256s"
     },
     {
       "name": "SLH-DSA-SHAKE-256f",
@@ -293,12 +279,11 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04",
       "oid": "2.16.840.1.101.3.4.3.31",
-      "parameter_set": "SHAKE-256f",
-      "detection_note": "The current parser does not identify this algorithm."
+      "parameter_set": "SHAKE-256f"
     },
     {
       "name": "LMS",
@@ -307,14 +292,13 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 0,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc9708.txt https://www.rfc-editor.org/rfc/rfc9802.txt",
       "confirmed_on": "2026-12-04",
       "oid": "1.2.840.113549.1.9.16.3.17",
       "aliases": [
         "HSS/LMS"
-      ],
-      "detection_note": "The current parser does not identify this algorithm."
+      ]
     },
     {
       "name": "XMSS",
@@ -323,11 +307,10 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 0,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc9802.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.34",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.34"
     },
     {
       "name": "XMSS^MT",
@@ -336,23 +319,22 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 0,
       "class": "post-quantum",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc9802.txt",
       "confirmed_on": "2026-12-04",
       "oid": "1.3.6.1.5.5.7.6.35",
       "aliases": [
         "XMSSMT",
         "XMSS-MT"
-      ],
-      "detection_note": "The current parser does not identify this algorithm."
+      ]
     },
     {
       "name": "P-224",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 112,
       "nist_quantum_level": 0,
-      "class": "classical-interim",
+      "class": "classical-priority",
       "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
@@ -368,7 +350,7 @@
     {
       "name": "P-256",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 128,
       "nist_quantum_level": 0,
       "class": "classical-priority",
@@ -386,10 +368,10 @@
     {
       "name": "P-384",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 192,
       "nist_quantum_level": 0,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
@@ -404,10 +386,10 @@
     {
       "name": "P-521",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 256,
       "nist_quantum_level": 0,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
@@ -422,11 +404,11 @@
     {
       "name": "secp256k1",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 128,
       "nist_quantum_level": 0,
       "class": "classical-priority",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "key_bits": 256,
@@ -434,58 +416,54 @@
       "curve": "secp256k1",
       "aliases": [
         "ansip256k1"
-      ],
-      "detection_note": "The current parser does not identify this algorithm."
+      ]
     },
     {
       "name": "brainpoolP256r1",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 128,
       "nist_quantum_level": 0,
       "class": "classical-priority",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "key_bits": 256,
       "oid": "1.3.36.3.3.2.8.1.1.7",
-      "curve": "brainpoolP256r1",
-      "detection_note": "The current parser does not identify this algorithm."
+      "curve": "brainpoolP256r1"
     },
     {
       "name": "brainpoolP384r1",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 192,
       "nist_quantum_level": 0,
-      "class": "classical-priority",
-      "detection": "not-implemented",
+      "class": "classical-interim",
+      "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "key_bits": 384,
       "oid": "1.3.36.3.3.2.8.1.1.11",
-      "curve": "brainpoolP384r1",
-      "detection_note": "The current parser does not identify this algorithm."
+      "curve": "brainpoolP384r1"
     },
     {
       "name": "brainpoolP512r1",
       "family": "elliptic-curve",
-      "primitive": "elliptic-curve",
+      "primitive": "other",
       "classical_security_bits": 256,
       "nist_quantum_level": 0,
-      "class": "classical-priority",
-      "detection": "not-implemented",
+      "class": "classical-interim",
+      "detection": "implemented",
       "source": "https://github.com/J08nY/std-curves https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "key_bits": 512,
       "oid": "1.3.36.3.3.2.8.1.1.13",
-      "curve": "brainpoolP512r1",
-      "detection_note": "The current parser does not identify this algorithm."
+      "curve": "brainpoolP512r1"
     },
     {
       "name": "X25519",
       "family": "x25519",
-      "primitive": "key-agreement",
+      "primitive": "key-agree",
       "classical_security_bits": 128,
       "nist_quantum_level": 0,
       "class": "classical-priority",
@@ -501,19 +479,18 @@
     {
       "name": "X448",
       "family": "x448",
-      "primitive": "key-agreement",
+      "primitive": "key-agree",
       "classical_security_bits": 224,
       "nist_quantum_level": 0,
       "class": "classical-priority",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc8410.txt https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "oid": "1.3.101.111",
       "curve": "Curve448",
       "aliases": [
         "Curve448"
-      ],
-      "detection_note": "The current parser does not identify this algorithm."
+      ]
     },
     {
       "name": "Ed25519",
@@ -535,12 +512,11 @@
       "classical_security_bits": 224,
       "nist_quantum_level": 0,
       "class": "classical-priority",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc8410.txt https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04",
       "oid": "1.3.101.113",
-      "curve": "Ed448",
-      "detection_note": "The current parser does not identify this algorithm."
+      "curve": "Ed448"
     },
     {
       "name": "DSA",
@@ -556,7 +532,7 @@
     {
       "name": "SecP256r1MLKEM768",
       "family": "hybrid-key-exchange",
-      "primitive": "key-agreement",
+      "primitive": "key-agree",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
@@ -569,7 +545,7 @@
     {
       "name": "X25519MLKEM768",
       "family": "hybrid-key-exchange",
-      "primitive": "key-agreement",
+      "primitive": "key-agree",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
@@ -582,7 +558,7 @@
     {
       "name": "SecP384r1MLKEM1024",
       "family": "hybrid-key-exchange",
-      "primitive": "key-agreement",
+      "primitive": "key-agree",
       "classical_security_bits": 192,
       "nist_quantum_level": 5,
       "class": "hybrid",
@@ -595,247 +571,218 @@
     {
       "name": "ML-DSA-44+RSA-2048-PSS-SHA256",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 112,
       "nist_quantum_level": 2,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.37",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.37"
     },
     {
       "name": "ML-DSA-44+RSA-2048-PKCS15-SHA256",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 112,
       "nist_quantum_level": 2,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.38",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.38"
     },
     {
       "name": "ML-DSA-44+Ed25519-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 2,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.39",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.39"
     },
     {
       "name": "ML-DSA-44+ECDSA-P256-SHA256",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 2,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.40",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.40"
     },
     {
       "name": "ML-DSA-65+RSA-3072-PSS-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.41",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.41"
     },
     {
       "name": "ML-DSA-65+RSA-3072-PKCS15-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.42",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.42"
     },
     {
       "name": "ML-DSA-65+RSA-4096-PSS-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 152,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.43",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.43"
     },
     {
       "name": "ML-DSA-65+RSA-4096-PKCS15-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 152,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.44",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.44"
     },
     {
       "name": "ML-DSA-65+ECDSA-P256-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.45",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.45"
     },
     {
       "name": "ML-DSA-65+ECDSA-P384-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 192,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.46",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.46"
     },
     {
       "name": "ML-DSA-65+ECDSA-brainpoolP256r1-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.47",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.47"
     },
     {
       "name": "ML-DSA-65+Ed25519-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 3,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.48",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.48"
     },
     {
       "name": "ML-DSA-87+ECDSA-P384-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 192,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.49",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.49"
     },
     {
       "name": "ML-DSA-87+ECDSA-brainpoolP384r1-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 192,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.50",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.50"
     },
     {
       "name": "ML-DSA-87+Ed448-SHAKE256",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 224,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.51",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.51"
     },
     {
       "name": "ML-DSA-87+RSA-3072-PSS-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 128,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.52",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.52"
     },
     {
       "name": "ML-DSA-87+RSA-4096-PSS-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 152,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.53",
-      "detection_note": "The current parser does not identify this algorithm."
+      "oid": "1.3.6.1.5.5.7.6.53"
     },
     {
       "name": "ML-DSA-87+ECDSA-P521-SHA512",
       "family": "composite-ml-dsa",
-      "primitive": "composite-signature",
+      "primitive": "combiner",
       "classical_security_bits": 256,
       "nist_quantum_level": 5,
       "class": "hybrid",
-      "detection": "not-implemented",
+      "detection": "implemented",
       "source": "https://www.rfc-editor.org/rfc/rfc10073.txt",
       "confirmed_on": "2026-12-04",
-      "oid": "1.3.6.1.5.5.7.6.54",
-      "detection_note": "The current parser does not identify this algorithm."
-    },
-    {
-      "name": "SHA-1",
-      "family": "hash",
-      "primitive": "hash",
-      "classical_security_bits": 0,
-      "nist_quantum_level": 0,
-      "class": "deprecated",
-      "detection": "implemented",
-      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
-      "confirmed_on": "2026-12-04"
+      "oid": "1.3.6.1.5.5.7.6.54"
     },
     {
       "name": "SLH-DSA-SHA2-128s-with-SHA256",
@@ -846,8 +793,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -860,8 +806,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -874,8 +819,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -888,8 +832,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -902,8 +845,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -916,8 +858,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -930,8 +871,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -944,8 +884,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 1,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -958,8 +897,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -972,8 +910,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 3,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -986,8 +923,7 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
       "confirmed_on": "2026-12-04"
     },
@@ -1000,9 +936,19 @@
       "classical_security_bits": 0,
       "nist_quantum_level": 5,
       "class": "post-quantum",
-      "detection": "not-implemented",
-      "detection_note": "The current parser does not identify this algorithm.",
+      "detection": "implemented",
       "source": "https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "name": "X-Wing",
+      "family": "x-wing",
+      "primitive": "combiner",
+      "classical_security_bits": 0,
+      "nist_quantum_level": 0,
+      "class": "hybrid",
+      "detection": "implemented",
+      "source": "https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
       "confirmed_on": "2026-12-04"
     }
   ],
@@ -1027,7 +973,7 @@
       "min_key_bits": 2048,
       "max_key_bits": 3071,
       "classical_security_bits": 112,
-      "class": "classical-interim",
+      "class": "classical-priority",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
@@ -1035,7 +981,7 @@
       "min_key_bits": 3072,
       "max_key_bits": 4095,
       "classical_security_bits": 128,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
@@ -1043,7 +989,7 @@
       "min_key_bits": 4096,
       "max_key_bits": 7679,
       "classical_security_bits": 152,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
@@ -1051,7 +997,7 @@
       "min_key_bits": 7680,
       "max_key_bits": 15359,
       "classical_security_bits": 192,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
@@ -1059,7 +1005,7 @@
       "min_key_bits": 15360,
       "max_key_bits": 0,
       "classical_security_bits": 256,
-      "class": "classical-priority",
+      "class": "classical-interim",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     }
@@ -1085,7 +1031,7 @@
       "min_key_bits": 2048,
       "max_key_bits": 3071,
       "classical_security_bits": 112,
-      "class": "classical-interim",
+      "class": "classical-priority",
       "source": "https://csrc.nist.gov/pubs/ir/8547/final",
       "confirmed_on": "2026-12-04"
     },
@@ -1115,6 +1061,22 @@
     }
   ],
   "hashes": [
+    {
+      "name": "MD2",
+      "classical_security_bits": 0,
+      "class": "deprecated",
+      "deprecated": true,
+      "source": "https://www.rfc-editor.org/rfc/rfc6149.txt",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "name": "MD5",
+      "classical_security_bits": 0,
+      "class": "deprecated",
+      "deprecated": true,
+      "source": "https://www.rfc-editor.org/rfc/rfc6151.txt",
+      "confirmed_on": "2026-12-04"
+    },
     {
       "name": "SHA-1",
       "classical_security_bits": 0,

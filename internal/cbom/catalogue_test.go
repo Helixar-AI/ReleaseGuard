@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,10 +58,501 @@ func TestCatalogue_RuleIDsUniqueAndVersioned(t *testing.T) {
 	}
 }
 
+func TestCatalogue_RuleContract(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	data := readCatalogueJSON(t, "rules.json")
+	if data["catalogue_version"] != "1.0.0" {
+		t.Errorf("catalogue_version = %v, want 1.0.0", data["catalogue_version"])
+	}
+	if _, exists := data["version"]; exists {
+		t.Error("rules.json uses version instead of catalogue_version")
+	}
+
+	type expectedRule struct {
+		class     string
+		appliesTo []string
+		usage     []string
+		severity  string
+	}
+	expected := map[string]expectedRule{
+		"RG-CRYPTO-001": {"post-quantum", []string{"certificate", "private-key", "public-key"}, []string{"any"}, "post_quantum"},
+		"RG-CRYPTO-002": {"hybrid", []string{"certificate", "private-key", "public-key"}, []string{"any"}, "hybrid"},
+		"RG-CRYPTO-010": {"classical-interim", []string{"certificate", "private-key", "public-key"}, []string{"any"}, "classical_interim"},
+		"RG-CRYPTO-020": {"classical-priority", []string{"certificate", "private-key", "public-key"}, []string{"signature", "undetermined"}, "classical_priority_signature"},
+		"RG-CRYPTO-021": {"classical-priority", []string{"certificate", "private-key", "public-key", "parameters"}, []string{"key-exchange"}, "classical_priority_key_exchange"},
+		"RG-CRYPTO-030": {"deprecated", []string{"certificate", "private-key", "public-key"}, []string{"any"}, "deprecated"},
+		"RG-CRYPTO-031": {"deprecated", []string{"certificate", "private-key", "public-key"}, []string{"any"}, "deprecated"},
+		"RG-CRYPTO-032": {"deprecated", []string{"certificate"}, []string{"any"}, "deprecated"},
+		"RG-CRYPTO-033": {"deprecated", []string{"protocol"}, []string{"not-applicable"}, "deprecated"},
+		"RG-CRYPTO-034": {"deprecated", []string{"protocol"}, []string{"not-applicable"}, "none"},
+		"RG-CRYPTO-035": {"deprecated", []string{"parameters"}, []string{"key-exchange"}, "deprecated"},
+		"RG-CRYPTO-040": {"none", []string{"certificate-bundle"}, []string{"not-applicable"}, "ca_bundle"},
+		"RG-CRYPTO-090": {"unclassified", []string{"certificate", "private-key", "public-key"}, []string{"undetermined"}, "unclassified"},
+		"RG-CRYPTO-100": {"none", []string{"library"}, []string{"not-applicable"}, "none"},
+		"RG-CRYPTO-110": {"none", []string{"signing-scheme"}, []string{"not-applicable"}, "none"},
+	}
+	rows, ok := data["rules"].([]any)
+	if !ok {
+		t.Fatal("rules data is not an array")
+	}
+	seen := make(map[string]bool, len(rows))
+	for _, value := range rows {
+		row := value.(map[string]any)
+		id, _ := row["id"].(string)
+		want, exists := expected[id]
+		if !exists {
+			t.Errorf("unexpected rule ID %q", id)
+			continue
+		}
+		seen[id] = true
+		if int(row["version"].(float64)) != 1 {
+			t.Errorf("rule %q version = %v, want 1", id, row["version"])
+		}
+		if row["class"] != want.class {
+			t.Errorf("rule %q class = %v, want %q", id, row["class"], want.class)
+		}
+		if got := sortedStrings(row["applies_to"]); !equalStrings(got, sortedStrings(want.appliesTo)) {
+			t.Errorf("rule %q applies_to = %v, want %v", id, got, sortedStrings(want.appliesTo))
+		}
+		if got := sortedStrings(row["usage"]); !equalStrings(got, sortedStrings(want.usage)) {
+			t.Errorf("rule %q usage = %v, want %v", id, got, sortedStrings(want.usage))
+		}
+		if row["severity_key"] != want.severity {
+			t.Errorf("rule %q severity_key = %v, want %q", id, row["severity_key"], want.severity)
+		}
+		if title, _ := row["title"].(string); strings.TrimSpace(title) == "" {
+			t.Errorf("rule %q has no neutral title", id)
+		}
+		if _, ok := catalogue.Rule(id); !ok {
+			t.Errorf("Rule(%q) did not load", id)
+		}
+	}
+	if len(seen) != len(expected) {
+		t.Errorf("rule ID set has %d entries, want %d", len(seen), len(expected))
+	}
+	for id := range expected {
+		if !seen[id] {
+			t.Errorf("missing rule ID %q", id)
+		}
+	}
+}
+
+func TestCatalogue_ClassesMatchInventoryPolicy(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	for _, test := range []struct {
+		name  string
+		class model.CryptoClass
+	}{
+		{"RSA-2048", model.CryptoClassClassicalPriority},
+		{"RSA-3072", model.CryptoClassClassicalInterim},
+		{"DH-2048", model.CryptoClassClassicalPriority},
+		{"P-256", model.CryptoClassClassicalPriority},
+		{"P-384", model.CryptoClassClassicalInterim},
+		{"Ed25519", model.CryptoClassClassicalPriority},
+	} {
+		var got model.AlgorithmDescriptor
+		var ok bool
+		if strings.HasPrefix(test.name, "RSA-") || strings.HasPrefix(test.name, "DH-") {
+			got, ok = catalogue.AlgorithmByName(test.name)
+		} else {
+			got, ok = catalogue.AlgorithmByName(test.name)
+		}
+		if !ok || got.Class != test.class {
+			t.Errorf("AlgorithmByName(%q) = %+v, %v; want class %q", test.name, got, ok, test.class)
+		}
+	}
+	if got := catalogue.RSA(2048); got.Primitive != "pke" {
+		t.Errorf("RSA(2048) primitive = %q, want pke", got.Primitive)
+	}
+}
+
+func TestCatalogue_PrimitivesMatchCycloneDX16(t *testing.T) {
+	contents, err := os.ReadFile(filepath.Join("..", "cdx", "cdxtest", "schema", "bom-1.6.schema.json"))
+	if err != nil {
+		t.Fatalf("read CycloneDX schema: %v", err)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(contents, &schema); err != nil {
+		t.Fatalf("decode CycloneDX schema: %v", err)
+	}
+	enum := primitiveEnum(schema)
+	if len(enum) == 0 {
+		t.Fatal("CycloneDX schema has no algorithmProperties.primitive enum")
+	}
+	allowed := make(map[string]bool, len(enum))
+	for _, value := range enum {
+		allowed[value] = true
+	}
+	algorithms := readCatalogueJSON(t, "algorithms.json")
+	rows := algorithms["algorithms"].([]any)
+	for _, value := range rows {
+		row := value.(map[string]any)
+		primitive, _ := row["primitive"].(string)
+		if !allowed[primitive] {
+			t.Errorf("algorithm %q primitive %q is not in the CycloneDX 1.6 enum", row["name"], primitive)
+		}
+	}
+	catalogue := loadCatalogueForTest(t)
+	for _, descriptor := range []model.AlgorithmDescriptor{catalogue.RSA(2048), catalogue.DH(2048)} {
+		if !allowed[descriptor.Primitive] {
+			t.Errorf("dynamic algorithm %q primitive %q is not in the CycloneDX 1.6 enum", descriptor.Name, descriptor.Primitive)
+		}
+	}
+}
+
+func TestCatalogue_OIDPathEntriesAreImplemented(t *testing.T) {
+	data := readCatalogueJSON(t, "algorithms.json")
+	rows := data["algorithms"].([]any)
+	wantNotImplemented := map[string]bool{
+		"SLH-DSA": true, "SecP256r1MLKEM768": true, "X25519MLKEM768": true, "SecP384r1MLKEM1024": true,
+	}
+	gotNotImplemented := make(map[string]bool)
+	for _, value := range rows {
+		row := value.(map[string]any)
+		name, _ := row["name"].(string)
+		oid, _ := row["oid"].(string)
+		detection, _ := row["detection"].(string)
+		if oid != "" && detection != "implemented" {
+			t.Errorf("OID algorithm %q has detection %q, want implemented", name, detection)
+		}
+		if detection == "not-implemented" {
+			gotNotImplemented[name] = true
+			if !wantNotImplemented[name] {
+				t.Errorf("algorithm %q is not an allowed undetected family or TLS group", name)
+			}
+		}
+	}
+	for name := range wantNotImplemented {
+		if !gotNotImplemented[name] {
+			t.Errorf("algorithm %q should remain not-implemented", name)
+		}
+	}
+}
+
+func TestCatalogue_LibraryCapabilityDataIsWellFormed(t *testing.T) {
+	algorithms := readCatalogueJSON(t, "algorithms.json")
+	canonical := make(map[string]string)
+	for _, value := range algorithms["algorithms"].([]any) {
+		row := value.(map[string]any)
+		name, _ := row["name"].(string)
+		canonical[normalize(name)] = name
+	}
+	libraries := readCatalogueJSON(t, "libraries.json")
+	for _, value := range libraries["libraries"].([]any) {
+		row := value.(map[string]any)
+		name, _ := row["name"].(string)
+		capabilities := row["capabilities"].([]any)
+		for _, capabilityValue := range capabilities {
+			capability := capabilityValue.(map[string]any)
+			version, _ := capability["version"].(string)
+			if version == "" {
+				t.Errorf("library %q has a capability without a lower version bound", name)
+			}
+			status, _ := capability["pq_capable"].(string)
+			if status != "yes" && status != "no" && status != "unknown" {
+				t.Errorf("library %q has invalid pq_capable %q", name, status)
+			}
+			if status == "no" {
+				if upper, _ := capability["version_upper"].(string); upper == "" {
+					t.Errorf("negative capability for %q has no confirmed upper version", name)
+				}
+			}
+			for _, provided := range stringValues(capability["provides"]) {
+				if canonical[normalize(provided)] == "" {
+					t.Errorf("library %q provides non-catalogue algorithm %q", name, provided)
+				}
+			}
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "pyopenssl") {
+		if capability["pq_capable"] != "unknown" || !strings.Contains(stringField(capability, "evidence"), "linked through cryptography") {
+			t.Errorf("pyopenssl capability = %v, evidence %q; want unknown based on linked OpenSSL", capability["pq_capable"], capability["evidence"])
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "cryptography") {
+		if capability["version"] == "48.0.0" && (capability["pq_capable"] != "unknown" ||
+			!strings.Contains(stringField(capability, "evidence"), "Published wheels link OpenSSL 3.5; source builds depend on the linked OpenSSL.")) {
+			t.Errorf("cryptography 48.0.0 capability = %v, evidence %q; want unknown with build-specific evidence", capability["pq_capable"], capability["evidence"])
+		}
+	}
+}
+
+func TestCatalogue_LibraryRangesAndVersionExtraction(t *testing.T) {
+	libraries := readCatalogueJSON(t, "libraries.json")
+	rows := libraries["libraries"].([]any)
+	var openssl map[string]any
+	var stdlib map[string]any
+	for _, value := range rows {
+		row := value.(map[string]any)
+		switch row["name"] {
+		case "openssl-src":
+			openssl = row
+		case "stdlib":
+			stdlib = row
+		}
+	}
+	if openssl == nil {
+		t.Fatal("openssl-src row is missing")
+	}
+	pattern, _ := openssl["version_extract"].(string)
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("compile openssl-src version_extract %q: %v", pattern, err)
+	}
+	match := compiled.FindStringSubmatch("300.5.0+3.5.0")
+	if len(match) < 2 || match[1] != "3.5.0" {
+		t.Errorf("openssl-src version_extract %q on crate version did not return OpenSSL version 3.5.0: %v", pattern, match)
+	}
+	var stdlibCapabilities []map[string]any
+	for _, value := range stdlib["capabilities"].([]any) {
+		stdlibCapabilities = append(stdlibCapabilities, value.(map[string]any))
+	}
+	if len(stdlibCapabilities) != 3 {
+		t.Fatalf("Go stdlib capability rows = %d, want 3 complete version rows", len(stdlibCapabilities))
+	}
+	expected := [][]string{
+		{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768"},
+		{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"},
+		{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"},
+	}
+	for i, capability := range stdlibCapabilities {
+		got := stringValues(capability["provides"])
+		if !equalStrings(got, expected[i]) {
+			t.Errorf("Go stdlib row %d provides = %v, want complete list %v", i, got, expected[i])
+		}
+	}
+	for _, capability := range libraryCapabilities(t, libraries, "ring") {
+		if capability["version"] != "0.0.0" || capability["version_upper"] != "0.17.14" {
+			t.Errorf("ring negative range = %v..%v, want inclusive 0.0.0..0.17.14", capability["version"], capability["version_upper"])
+		}
+	}
+}
+
+func TestCatalogue_LibraryCapabilityForVersion(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	for _, test := range []struct {
+		purlType string
+		name     string
+		version  string
+		status   string
+		provides []string
+	}{
+		{"golang", "stdlib", "1.24.0", "yes", []string{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768"}},
+		{"golang", "stdlib", "1.26.0", "yes", []string{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"}},
+		{"golang", "stdlib", "1.27.0", "yes", []string{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}},
+		{"cargo", "openssl-src", "300.5.0+3.5.0", "yes", []string{
+			"ML-KEM-512", "ML-KEM-768", "ML-KEM-1024", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87",
+			"SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-128f", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-192f",
+			"SLH-DSA-SHA2-256s", "SLH-DSA-SHA2-256f", "SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f",
+			"SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f",
+		}},
+		{"cargo", "openssl-src", "300.4.2+3.4.1", "no", []string{}},
+		{"cargo", "ring", "0.17.14", "no", []string{}},
+		{"npm", "libsodium-wrappers", "0.8.2", "no", []string{}},
+		{"npm", "libsodium-wrappers", "0.8.3", "yes", []string{"ML-KEM-768", "X-Wing"}},
+		{"pypi", "cryptography", "48.0.0", "unknown", []string{}},
+	} {
+		row, ok := catalogue.Library(test.purlType, test.name)
+		if !ok {
+			t.Errorf("Library(%q, %q) was not found", test.purlType, test.name)
+			continue
+		}
+		capability, ok := row.CapabilityForVersion(test.version)
+		if !ok {
+			t.Errorf("%s %s has no capability for version %s", test.purlType, test.name, test.version)
+			continue
+		}
+		if capability.PQCapable != test.status || !equalStrings(capability.Provides, test.provides) {
+			t.Errorf("%s %s at %s = %q %v, want %q %v", test.purlType, test.name, test.version, capability.PQCapable, capability.Provides, test.status, test.provides)
+		}
+	}
+	for _, test := range []struct{ purlType, name, version string }{
+		{"cargo", "ring", "0.17.15"},
+		{"npm", "libsodium-wrappers", "0.8.4"},
+	} {
+		row, _ := catalogue.Library(test.purlType, test.name)
+		if _, ok := row.CapabilityForVersion(test.version); ok {
+			t.Errorf("%s %s unexpectedly has a confirmed row for version %s", test.purlType, test.name, test.version)
+		}
+	}
+}
+
+func TestCatalogue_PrimaryLibrarySourcesAreVersionSpecific(t *testing.T) {
+	data := readCatalogueJSON(t, "libraries.json")
+	for name, source := range map[string]string{
+		"openssl-src":        "https://crates.io/crates/openssl-src/versions",
+		"ml-dsa":             "https://crates.io/crates/ml-dsa/0.0.4",
+		"libsodium-wrappers": "https://github.com/jedisct1/libsodium.js/tree/0.8.3/wrapper/symbols",
+	} {
+		found := false
+		for _, value := range data["libraries"].([]any) {
+			row := value.(map[string]any)
+			if row["name"] != name {
+				continue
+			}
+			found = strings.Contains(stringField(row, "source"), source)
+			for _, capabilityValue := range row["capabilities"].([]any) {
+				capability := capabilityValue.(map[string]any)
+				found = found || strings.Contains(stringField(capability, "source"), source)
+			}
+		}
+		if !found {
+			t.Errorf("library %q has no version-specific primary source %q", name, source)
+		}
+	}
+}
+
+func TestCatalogue_LoadRejectsInvalidLibraryValues(t *testing.T) {
+	doc, algorithms, transition, libraries, signing := catalogueDocumentsForTest(t)
+	libraries.Libraries[2].Capabilities[0].PQCapable = "conditional"
+	if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
+		t.Error("newCatalogue accepted an unsupported pq_capable value")
+	}
+
+	doc, algorithms, transition, libraries, signing = catalogueDocumentsForTest(t)
+	libraries.Libraries[2].Capabilities[0].Provides = []string{"ML-KEM"}
+	if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
+		t.Error("newCatalogue accepted a provided algorithm outside the catalogue")
+	}
+}
+
+func TestCatalogue_RulesDoNotUsePolicyPlaceholdersAsSources(t *testing.T) {
+	data := readCatalogueJSON(t, "rules.json")
+	for _, value := range data["rules"].([]any) {
+		row := value.(map[string]any)
+		if source := stringField(row, "source"); strings.Contains(source, "inventory ") {
+			t.Errorf("rule %q has placeholder source %q", row["id"], source)
+		}
+	}
+	for _, value := range data["notes"].([]any) {
+		row := value.(map[string]any)
+		if source := stringField(row, "source"); strings.Contains(source, "inventory ") {
+			t.Errorf("note %q has placeholder source %q", row["code"], source)
+		}
+	}
+	for _, key := range []string{"bundle", "scope"} {
+		row := data[key].(map[string]any)
+		if source := stringField(row, "source"); source != "" {
+			t.Errorf("%s policy data has source %q", key, source)
+		}
+	}
+}
+
+func TestCatalogue_HashMatchingPrefersTheMostSpecificName(t *testing.T) {
+	rows := []hashRow{
+		{Name: "SHA-2", Class: model.CryptoClassDeprecated},
+		{Name: "SHA-256", Class: model.CryptoClassClassicalPriority},
+	}
+	catalogue := &Catalogue{hashOrder: orderHashRows(rows)}
+	for i := 0; i < 100; i++ {
+		if got := catalogue.SignatureAlgorithm("SHA256-RSA"); got.Class != model.CryptoClassClassicalPriority {
+			t.Fatalf("SignatureAlgorithm(SHA256-RSA) class = %q, want class from SHA-256", got.Class)
+		}
+	}
+}
+
+func TestCatalogue_SigningModesDoNotClaimSignatures(t *testing.T) {
+	data := readCatalogueJSON(t, "signing.json")
+	rows, ok := data["signing"].([]any)
+	if !ok {
+		t.Fatal("signing data is not an array")
+	}
+	wantNotes := map[string]string{
+		"keyless": "Signing mode: keyless. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The scheme the mode specifies is {algorithm} with {hash}, a classical, quantum-vulnerable algorithm.",
+		"local":   "Signing mode: local. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The algorithm depends on the key supplied and is not determined.",
+	}
+	seen := make(map[string]bool)
+	for _, value := range rows {
+		row := value.(map[string]any)
+		mode, _ := row["mode"].(string)
+		seen[mode] = true
+		if row["produces_signature"] != false {
+			t.Errorf("signing mode %q produces_signature = %v, want false", mode, row["produces_signature"])
+		}
+		if row["note_template"] != wantNotes[mode] {
+			t.Errorf("signing mode %q note_template = %v, want section 12 text", mode, row["note_template"])
+		}
+		for _, schemeValue := range row["schemes"].([]any) {
+			scheme := schemeValue.(map[string]any)
+			if role, _ := scheme["role"].(string); role == "" {
+				t.Errorf("signing mode %q scheme has no role", mode)
+			}
+		}
+	}
+	for mode := range wantNotes {
+		if !seen[mode] {
+			t.Errorf("signing mode %q is missing", mode)
+		}
+		if _, ok := loadCatalogueForTest(t).Signing(mode); !ok {
+			t.Errorf("Signing(%q) did not load", mode)
+		}
+	}
+}
+
+func TestCatalogue_RequiredHashRowsAndNotes(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	for _, hash := range []string{"MD2", "MD5", "SHA-1"} {
+		if !catalogue.SignatureHashDeprecated(hash) {
+			t.Errorf("%s is not marked as a deprecated signature hash", hash)
+		}
+		if got := catalogue.SignatureAlgorithm(hash + "-RSA"); got.Class != model.CryptoClassDeprecated {
+			t.Errorf("SignatureAlgorithm(%q) class = %q, want deprecated", hash+"-RSA", got.Class)
+		}
+	}
+	if _, ok := catalogue.AlgorithmByName("SHA-1"); ok {
+		t.Error("SHA-1 appears as an algorithm descriptor as well as a hash row")
+	}
+	hashes := readCatalogueJSON(t, "algorithms.json")["hashes"].([]any)
+	wantSources := map[string]string{
+		"MD2": "https://www.rfc-editor.org/rfc/rfc6149.txt",
+		"MD5": "https://www.rfc-editor.org/rfc/rfc6151.txt",
+	}
+	for _, value := range hashes {
+		row := value.(map[string]any)
+		name, _ := row["name"].(string)
+		if source, exists := wantSources[name]; exists {
+			if !strings.Contains(stringField(row, "source"), source) {
+				t.Errorf("hash %q source %q does not include %q", name, row["source"], source)
+			}
+			delete(wantSources, name)
+		}
+	}
+	for name := range wantSources {
+		t.Errorf("hash %q is missing its required RFC source", name)
+	}
+	data := readCatalogueJSON(t, "rules.json")
+	want := map[string]string{
+		"self-signed-signature-not-rated": "The signature hash of a self-signed certificate is not rated.",
+		"encrypted":                       "Legacy encrypted PEM block types identify the key family; encrypted contents were not parsed.",
+		"container-not-read":              "The file is a key or certificate container (PKCS#12 or Java keystore); its contents were not read.",
+	}
+	notes, ok := data["notes"].([]any)
+	if !ok {
+		t.Fatal("notes data is not an array")
+	}
+	for _, value := range notes {
+		row := value.(map[string]any)
+		code, _ := row["code"].(string)
+		if text, exists := want[code]; exists && row["text"] != text {
+			t.Errorf("note %q = %v, want %q", code, row["text"], text)
+		}
+		delete(want, code)
+	}
+	if model.CryptoNoteContainerNotRead != model.CryptoNoteCode("container-not-read") {
+		t.Errorf("CryptoNoteContainerNotRead = %q", model.CryptoNoteContainerNotRead)
+	}
+	for code := range want {
+		t.Errorf("required note %q is missing", code)
+	}
+	if got := catalogue.NoteText("container-not-read"); got == "" {
+		t.Error("container note code has no public text")
+	}
+}
+
 func TestCatalogue_EveryClassHasARule(t *testing.T) {
 	catalogue := loadCatalogueForTest(t)
 	classes := make(map[model.CryptoClass]bool)
-	for _, algorithm := range catalogue.algorithms {
+	for _, algorithm := range algorithmRowsForTest(t) {
 		classes[algorithm.Class] = true
 	}
 	for _, band := range catalogue.rsaSizeBands {
@@ -175,29 +668,32 @@ func TestCatalogue_ListedExamplesPresent(t *testing.T) {
 			t.Errorf("AlgorithmByOID(%q) name = %q, want %q", oid, algorithm.Name, name)
 		}
 	}
+	algorithmGroups := make(map[string]int)
+	for _, row := range algorithmRowsForTest(t) {
+		algorithmGroups[normalize(row.Name)] = row.IANAGroup
+	}
 	for name, wantGroup := range map[string]int{
 		"SecP256r1MLKEM768":  4587,
 		"X25519MLKEM768":     4588,
 		"SecP384r1MLKEM1024": 4589,
 	} {
-		row, ok := catalogue.algorithms[normalize(name)]
-		if !ok || row.IANAGroup != wantGroup {
-			t.Errorf("hybrid group %q has IANA group %d, want %d", name, row.IANAGroup, wantGroup)
+		if got := algorithmGroups[normalize(name)]; got != wantGroup {
+			t.Errorf("hybrid group %q has IANA group %d, want %d", name, got, wantGroup)
 		}
 	}
 }
 
 func TestCatalogue_LookupsUseEmbeddedRows(t *testing.T) {
 	catalogue := loadCatalogueForTest(t)
-	if rule, ok := catalogue.Rule("CRYPTO-001"); !ok || rule.Version != 1 {
-		t.Errorf("Rule(%q) = %+v, %v", "CRYPTO-001", rule, ok)
+	if rule, ok := catalogue.Rule("RG-CRYPTO-001"); !ok || rule.Version != 1 {
+		t.Errorf("Rule(%q) = %+v, %v", "RG-CRYPTO-001", rule, ok)
 	}
 	library, ok := catalogue.Library("cargo", "ml-kem")
 	if !ok || len(library.Capabilities) == 0 || library.Capabilities[0].Version != "0.2.0" {
 		t.Errorf("Library(cargo, ml-kem) = %+v, %v", library, ok)
 	}
 	signing, ok := catalogue.Signing("keyless")
-	if !ok || !signing.ProducesSignature || len(signing.Schemes) != 1 {
+	if !ok || signing.ProducesSignature || len(signing.Schemes) != 1 {
 		t.Errorf("Signing(keyless) = %+v, %v", signing, ok)
 	}
 	if got := catalogue.NoteText(string(model.CryptoNoteDetectionNotImplemented)); got == "" {
@@ -228,9 +724,8 @@ func TestCatalogue_DynamicAlgorithmLookups(t *testing.T) {
 }
 
 func TestCatalogue_UndetectedEntriesAreMarked(t *testing.T) {
-	catalogue := loadCatalogueForTest(t)
 	found := false
-	for _, algorithm := range catalogue.algorithms {
+	for _, algorithm := range algorithmRowsForTest(t) {
 		if algorithm.Detection == "not-implemented" {
 			found = true
 			if algorithm.DetectionNote == "" {
@@ -290,10 +785,42 @@ func TestCatalogue_TransitionSelection(t *testing.T) {
 	}
 }
 
+func TestCatalogue_TransitionSelectionWithConstructedBands(t *testing.T) {
+	transition := transitionDocument{
+		Source: "NIST IR 8547", SourceStatus: "final",
+		AppliesToClasses: []model.CryptoClass{model.CryptoClassClassicalPriority},
+		Bands: []transitionBand{
+			{ID: "signature", MinBits: 112, MaxBits: 127, Usage: "signature", DeprecatedAfter: 2029, DisallowedAfter: 2034},
+			{ID: "key-exchange", MinBits: 112, MaxBits: 127, Usage: "key-exchange", DeprecatedAfter: 2030, DisallowedAfter: 2035},
+			{ID: "zero", MinBits: 128, Usage: "any"},
+		},
+	}
+	catalogue := &Catalogue{transition: transition}
+	for _, test := range []struct {
+		usage           model.CryptoUsage
+		deprecatedAfter int
+		disallowedAfter int
+	}{
+		{model.CryptoUsageSignature, 2029, 2034},
+		{model.CryptoUsageKeyExchange, 2030, 2035},
+	} {
+		dates := catalogue.Transition(112, test.usage, model.CryptoClassClassicalPriority)
+		if dates == nil || dates.DeprecatedAfter != test.deprecatedAfter || dates.DisallowedAfter != test.disallowedAfter {
+			t.Errorf("Transition(112, %q) = %+v, want %d/%d", test.usage, dates, test.deprecatedAfter, test.disallowedAfter)
+		}
+	}
+	if dates := catalogue.Transition(112, model.CryptoUsageUndetermined, model.CryptoClassClassicalPriority); dates == nil || dates.DisallowedAfter != 2034 {
+		t.Errorf("undetermined usage without any band = %+v, want earlier disallowed date 2034", dates)
+	}
+	if dates := catalogue.Transition(128, model.CryptoUsageSignature, model.CryptoClassClassicalPriority); dates != nil {
+		t.Errorf("zero-date band = %+v, want nil", dates)
+	}
+}
+
 func TestCatalogue_ExternalFactsHaveSourceAndDate(t *testing.T) {
-	for _, name := range []string{"rules.json", "algorithms.json", "transition.json", "libraries.json", "signing.json"} {
+	for _, name := range []string{"algorithms.json", "transition.json", "libraries.json", "signing.json"} {
 		data := readCatalogueJSON(t, name)
-		walkDataRows(t, name, data, false)
+		walkExternalFactRows(t, name, data)
 	}
 }
 
@@ -334,11 +861,11 @@ func TestCatalogue_NoForbiddenPhrases(t *testing.T) {
 func TestCatalogue_BundleSettingsAndScopeListsPresent(t *testing.T) {
 	catalogue := loadCatalogueForTest(t)
 	bundle := catalogue.Bundle()
-	if bundle.MinCertificates < 1 {
-		t.Errorf("minimum certificate count = %d, want positive", bundle.MinCertificates)
+	if bundle.MinCertificates != 5 {
+		t.Errorf("minimum certificate count = %d, want 5", bundle.MinCertificates)
 	}
-	if bundle.MinCAFraction <= 0 || bundle.MinCAFraction > 1 {
-		t.Errorf("minimum CA fraction = %v, want in (0, 1]", bundle.MinCAFraction)
+	if bundle.MinCAFraction != 0.8 {
+		t.Errorf("minimum CA fraction = %v, want 0.8", bundle.MinCAFraction)
 	}
 	scope := catalogue.ScopeLists()
 	for name, entries := range map[string][]string{
@@ -371,12 +898,12 @@ func TestCatalogue_PackageDoesNotImportNetwork(t *testing.T) {
 				return err
 			}
 			for _, spec := range file.Imports {
-				path, err := strconv.Unquote(spec.Path.Value)
+				importPath, err := strconv.Unquote(spec.Path.Value)
 				if err != nil {
 					return err
 				}
-				if path == "net" || path == "net/http" || path == "os/exec" {
-					t.Errorf("%s imports %q", file.Name.Name, path)
+				if importPath == "net" || importPath == "net/http" || importPath == "os/exec" {
+					t.Errorf("%s imports %q", path, importPath)
 				}
 			}
 			return nil
@@ -396,6 +923,28 @@ func loadCatalogueForTest(t *testing.T) *Catalogue {
 	return catalogue
 }
 
+func catalogueDocumentsForTest(t *testing.T) (catalogueDocument, algorithmDocument, transitionDocument, libraryDocument, signingDocument) {
+	t.Helper()
+	var doc catalogueDocument
+	var algorithms algorithmDocument
+	var transition transitionDocument
+	var libraries libraryDocument
+	var signing signingDocument
+	for name, target := range map[string]any{
+		"rules.json": &doc, "algorithms.json": &algorithms, "transition.json": &transition,
+		"libraries.json": &libraries, "signing.json": &signing,
+	} {
+		contents, err := os.ReadFile(filepath.Join("data", name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if err := json.Unmarshal(contents, target); err != nil {
+			t.Fatalf("decode %s: %v", name, err)
+		}
+	}
+	return doc, algorithms, transition, libraries, signing
+}
+
 func readCatalogueJSON(t *testing.T, name string) map[string]any {
 	t.Helper()
 	contents, err := os.ReadFile(filepath.Join("data", name))
@@ -409,26 +958,157 @@ func readCatalogueJSON(t *testing.T, name string) map[string]any {
 	return value
 }
 
-func walkDataRows(t *testing.T, file string, value any, inArray bool) {
+func walkExternalFactRows(t *testing.T, file string, data map[string]any) {
 	t.Helper()
-	switch typed := value.(type) {
-	case []any:
-		for _, item := range typed {
-			walkDataRows(t, file, item, true)
-		}
-	case map[string]any:
-		if inArray {
-			source, _ := typed["source"].(string)
-			confirmed, _ := typed["confirmed_on"].(string)
-			if strings.TrimSpace(source) == "" {
-				t.Errorf("%s has a data row without a source", file)
-			}
-			if _, err := time.Parse("2006-01-02", confirmed); err != nil {
-				t.Errorf("%s has a data row with invalid confirmed_on %q", file, confirmed)
+	var rows []any
+	switch file {
+	case "algorithms.json":
+		for _, key := range []string{"algorithms", "rsa_size_bands", "dh_size_bands", "hashes"} {
+			if values, ok := data[key].([]any); ok {
+				rows = append(rows, values...)
 			}
 		}
-		for _, child := range typed {
-			walkDataRows(t, file, child, false)
+	case "transition.json":
+		if bands, ok := data["bands"].([]any); ok {
+			rows = append(rows, bands...)
+		}
+		if strings.TrimSpace(stringField(data, "source_url")) == "" {
+			t.Errorf("%s has no source_url", file)
+		}
+		if _, err := time.Parse("2006-01-02", stringField(data, "confirmed_on")); err != nil {
+			t.Errorf("%s has invalid confirmed_on %q", file, data["confirmed_on"])
+		}
+	case "libraries.json":
+		for _, value := range data["libraries"].([]any) {
+			row := value.(map[string]any)
+			rows = append(rows, row)
+			if capabilities, ok := row["capabilities"].([]any); ok {
+				rows = append(rows, capabilities...)
+			}
+		}
+	case "signing.json":
+		for _, value := range data["signing"].([]any) {
+			row := value.(map[string]any)
+			if stringField(row, "source") != "" {
+				rows = append(rows, row)
+			}
+			if schemes, ok := row["schemes"].([]any); ok {
+				for _, schemeValue := range schemes {
+					scheme := schemeValue.(map[string]any)
+					if stringField(scheme, "source") != "" {
+						rows = append(rows, scheme)
+					}
+				}
+			}
 		}
 	}
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		if !ok {
+			t.Errorf("%s has an external fact row with type %T", file, value)
+			continue
+		}
+		if strings.TrimSpace(stringField(row, "source")) == "" {
+			t.Errorf("%s has an external fact row without source", file)
+		}
+		if _, err := time.Parse("2006-01-02", stringField(row, "confirmed_on")); err != nil {
+			t.Errorf("%s has an external fact row with invalid confirmed_on %q", file, row["confirmed_on"])
+		}
+	}
+}
+
+func stringField(value map[string]any, field string) string {
+	result, _ := value[field].(string)
+	return result
+}
+
+func stringValues(value any) []string {
+	switch typed := value.(type) {
+	case []any:
+		result := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				result = append(result, text)
+			}
+		}
+		return result
+	case []string:
+		return append([]string(nil), typed...)
+	case string:
+		return []string{typed}
+	default:
+		return nil
+	}
+}
+
+func sortedStrings(value any) []string {
+	values := stringValues(value)
+	sort.Strings(values)
+	return values
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func primitiveEnum(value any) []string {
+	var result []string
+	var walk func(any)
+	walk = func(value any) {
+		switch typed := value.(type) {
+		case map[string]any:
+			for key, child := range typed {
+				if key == "primitive" {
+					if property, ok := child.(map[string]any); ok {
+						result = stringValues(property["enum"])
+					}
+				}
+				walk(child)
+			}
+		case []any:
+			for _, child := range typed {
+				walk(child)
+			}
+		}
+	}
+	walk(value)
+	return result
+}
+
+func libraryCapabilities(t *testing.T, data map[string]any, name string) []map[string]any {
+	t.Helper()
+	for _, value := range data["libraries"].([]any) {
+		row := value.(map[string]any)
+		if row["name"] != name {
+			continue
+		}
+		var result []map[string]any
+		for _, capability := range row["capabilities"].([]any) {
+			result = append(result, capability.(map[string]any))
+		}
+		return result
+	}
+	t.Fatalf("library %q is missing", name)
+	return nil
+}
+
+func algorithmRowsForTest(t *testing.T) []algorithmRow {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join("data", "algorithms.json"))
+	if err != nil {
+		t.Fatalf("read algorithms.json: %v", err)
+	}
+	var document algorithmDocument
+	if err := json.Unmarshal(contents, &document); err != nil {
+		t.Fatalf("decode algorithms.json: %v", err)
+	}
+	return document.Algorithms
 }

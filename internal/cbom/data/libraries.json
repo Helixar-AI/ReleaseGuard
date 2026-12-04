@@ -3,29 +3,46 @@
     {
       "purl_type": "cargo",
       "name": "openssl-src",
+      "version_extract": "\\+([0-9]+\\.[0-9]+\\.[0-9]+)$",
       "capabilities": [
         {
-          "version": "300.5.0+3.5.0",
-          "pq_capable": "yes",
-          "provides": [
-            "ML-KEM",
-            "ML-DSA",
-            "SLH-DSA"
-          ],
-          "evidence": "OpenSSL 3.5.0 adds implementations of the three listed standards.",
-          "source": "https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
+          "version": "0.0.0",
+          "version_upper": "3.4.1",
+          "pq_capable": "no",
+          "provides": [],
+          "evidence": "OpenSSL versions through 3.4.1 precede the release that adds ML-KEM, ML-DSA, and SLH-DSA.",
+          "source": "https://crates.io/crates/openssl-src/versions https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
           "confirmed_on": "2026-12-04"
         },
         {
-          "version": "300.4.2+3.4.1",
-          "pq_capable": "no",
-          "provides": [],
-          "evidence": "The last listed release before the OpenSSL 3.5 series uses OpenSSL 3.4.1.",
-          "source": "https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
+          "version": "3.5.0",
+          "pq_capable": "yes",
+          "provides": [
+            "ML-KEM-512",
+            "ML-KEM-768",
+            "ML-KEM-1024",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87",
+            "SLH-DSA-SHA2-128s",
+            "SLH-DSA-SHA2-128f",
+            "SLH-DSA-SHA2-192s",
+            "SLH-DSA-SHA2-192f",
+            "SLH-DSA-SHA2-256s",
+            "SLH-DSA-SHA2-256f",
+            "SLH-DSA-SHAKE-128s",
+            "SLH-DSA-SHAKE-128f",
+            "SLH-DSA-SHAKE-192s",
+            "SLH-DSA-SHAKE-192f",
+            "SLH-DSA-SHAKE-256s",
+            "SLH-DSA-SHAKE-256f"
+          ],
+          "evidence": "OpenSSL 3.5.0 adds ML-KEM, ML-DSA, and SLH-DSA implementations.",
+          "source": "https://crates.io/crates/openssl-src/versions https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
           "confirmed_on": "2026-12-04"
         }
       ],
-      "source": "https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
+      "source": "https://crates.io/crates/openssl-src/versions https://github.com/openssl/openssl/blob/openssl-3.5/CHANGES.md https://github.com/alexcrichton/openssl-src-rs/blob/main/README.md",
       "confirmed_on": "2026-12-04"
     },
     {
@@ -40,29 +57,39 @@
             "ML-KEM-1024",
             "X25519MLKEM768"
           ],
-          "evidence": "Go adds ML-KEM-768 and ML-KEM-1024 and enables X25519MLKEM768 in TLS.",
-          "source": "https://go.dev/doc/go1.24 https://go.dev/doc/devel/release",
+          "evidence": "Go 1.24 adds ML-KEM-768, ML-KEM-1024, and X25519MLKEM768 in crypto/tls.",
+          "source": "https://go.dev/doc/go1.24 https://go.dev/doc/go1.26 https://go.dev/doc/go1.27 https://go.dev/doc/devel/release",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "1.26.0",
           "pq_capable": "yes",
           "provides": [
+            "ML-KEM-768",
+            "ML-KEM-1024",
+            "X25519MLKEM768",
             "SecP256r1MLKEM768",
             "SecP384r1MLKEM1024"
           ],
-          "evidence": "Go TLS adds the two registered elliptic-curve hybrid groups.",
-          "source": "https://go.dev/doc/go1.26 https://go.dev/doc/devel/release",
+          "evidence": "Go 1.26 adds the SecP256r1MLKEM768 and SecP384r1MLKEM1024 TLS groups.",
+          "source": "https://go.dev/doc/go1.24 https://go.dev/doc/go1.26 https://go.dev/doc/go1.27 https://go.dev/doc/devel/release",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "1.27.0",
           "pq_capable": "yes",
           "provides": [
-            "ML-DSA"
+            "ML-KEM-768",
+            "ML-KEM-1024",
+            "X25519MLKEM768",
+            "SecP256r1MLKEM768",
+            "SecP384r1MLKEM1024",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
           ],
-          "evidence": "Go adds crypto/mldsa and X.509 support for ML-DSA keys and signatures.",
-          "source": "https://go.dev/doc/go1.27 https://go.dev/doc/devel/release",
+          "evidence": "Go 1.27 adds ML-DSA-44, ML-DSA-65, and ML-DSA-87 support in crypto/mldsa and crypto/x509.",
+          "source": "https://go.dev/doc/go1.24 https://go.dev/doc/go1.26 https://go.dev/doc/go1.27 https://go.dev/doc/devel/release",
           "confirmed_on": "2026-12-04"
         }
       ],
@@ -75,21 +102,24 @@
       "capabilities": [
         {
           "version": "v0.38.0",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
-            "mlkem768x25519-sha256"
+            "X25519MLKEM768"
           ],
-          "evidence": "The SSH key exchange is present; it requires Go 1.24 or later.",
+          "evidence": "The SSH key exchange is present; whether it is in the default list depends on the Go toolchain and module version.",
           "source": "https://go.googlesource.com/crypto",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "v0.58.0",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
-            "ML-DSA SSH public-key algorithms"
+            "X25519MLKEM768",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
           ],
-          "evidence": "The SSH algorithms are present and require Go 1.27 or later.",
+          "evidence": "ML-DSA SSH algorithms are present and require Go 1.27 or later; the full set also depends on the Go toolchain.",
           "source": "https://go.googlesource.com/crypto",
           "confirmed_on": "2026-12-04"
         }
@@ -103,12 +133,17 @@
       "capabilities": [
         {
           "version": "0.10.79",
+          "version_upper": "0.10.82",
           "pq_capable": "unknown",
           "provides": [
-            "ML-DSA APIs",
-            "ML-KEM APIs"
+            "ML-KEM-512",
+            "ML-KEM-768",
+            "ML-KEM-1024",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
           ],
-          "evidence": "The bindings expose the APIs, while the linked OpenSSL version determines availability.",
+          "evidence": "The bindings expose ML-KEM and ML-DSA APIs; capability depends on the linked OpenSSL version.",
           "source": "https://github.com/sfackler/rust-openssl/blob/master/openssl/CHANGELOG.md",
           "confirmed_on": "2026-12-04"
         }
@@ -121,10 +156,11 @@
       "name": "ring",
       "capabilities": [
         {
-          "version": "0.17.14",
+          "version": "0.0.0",
+          "version_upper": "0.17.14",
           "pq_capable": "no",
           "provides": [],
-          "evidence": "The checked release notes contain no post-quantum algorithm support.",
+          "evidence": "The checked releases through 0.17.14 contain no post-quantum algorithm support.",
           "source": "https://github.com/briansmith/ring/blob/main/RELEASES.md",
           "confirmed_on": "2026-12-04"
         }
@@ -138,41 +174,50 @@
       "capabilities": [
         {
           "version": "0.23.22",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
             "X25519MLKEM768"
           ],
-          "evidence": "The aws-lc-rs provider supports the group.",
+          "evidence": "The aws-lc-rs provider supports X25519MLKEM768; the provider selected by a build determines capability.",
           "source": "https://github.com/rustls/rustls/releases",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "0.23.37",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
-            "ML-KEM-1024 key exchange"
+            "X25519MLKEM768",
+            "ML-KEM-1024"
           ],
-          "evidence": "The aws-lc-rs provider adds ML-KEM-1024 key exchange.",
+          "evidence": "The aws-lc-rs provider supports X25519MLKEM768 and adds ML-KEM-1024 key exchange.",
           "source": "https://github.com/rustls/rustls/releases",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "0.23.44",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
-            "ML-DSA certificates"
+            "X25519MLKEM768",
+            "ML-KEM-1024",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
           ],
-          "evidence": "The aws-lc-rs provider enables ML-DSA certificates by default.",
+          "evidence": "The aws-lc-rs provider enables ML-DSA certificates; the provider selected by a build determines capability.",
           "source": "https://github.com/rustls/rustls/releases",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "0.23.48",
-          "pq_capable": "conditional",
+          "pq_capable": "unknown",
           "provides": [
-            "X25519MLKEM768"
+            "X25519MLKEM768",
+            "ML-KEM-1024",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
           ],
-          "evidence": "The aws-lc-rs provider prefers the group regardless of feature flags.",
+          "evidence": "The aws-lc-rs provider prefers X25519MLKEM768; the provider selected by a build determines capability.",
           "source": "https://github.com/rustls/rustls/releases",
           "confirmed_on": "2026-12-04"
         }
@@ -186,6 +231,7 @@
       "capabilities": [
         {
           "version": "0.2.0",
+          "version_upper": "0.3.4",
           "pq_capable": "yes",
           "provides": [
             "ML-KEM-512",
@@ -193,11 +239,11 @@
             "ML-KEM-1024"
           ],
           "evidence": "This release updates the implementation to final FIPS 203.",
-          "source": "https://github.com/RustCrypto/KEMs/blob/master/ml-kem/CHANGELOG.md",
+          "source": "https://github.com/RustCrypto/KEMs/blob/master/ml-kem/CHANGELOG.md https://crates.io/crates/ml-kem/versions",
           "confirmed_on": "2026-12-04"
         }
       ],
-      "source": "https://github.com/RustCrypto/KEMs/blob/master/ml-kem/CHANGELOG.md",
+      "source": "https://github.com/RustCrypto/KEMs/blob/master/ml-kem/CHANGELOG.md https://crates.io/crates/ml-kem/versions",
       "confirmed_on": "2026-12-04"
     },
     {
@@ -206,6 +252,7 @@
       "capabilities": [
         {
           "version": "0.0.4",
+          "version_upper": "0.1.2",
           "pq_capable": "yes",
           "provides": [
             "ML-DSA-44",
@@ -213,11 +260,11 @@
             "ML-DSA-87"
           ],
           "evidence": "This release describes the implementation against final FIPS 204.",
-          "source": "https://github.com/RustCrypto/signatures/blob/master/ml-dsa/CHANGELOG.md",
+          "source": "https://github.com/RustCrypto/signatures/blob/master/ml-dsa/CHANGELOG.md https://crates.io/crates/ml-dsa/0.0.4",
           "confirmed_on": "2026-12-04"
         }
       ],
-      "source": "https://github.com/RustCrypto/signatures/blob/master/ml-dsa/CHANGELOG.md",
+      "source": "https://github.com/RustCrypto/signatures/blob/master/ml-dsa/CHANGELOG.md https://crates.io/crates/ml-dsa/0.0.4",
       "confirmed_on": "2026-12-04"
     },
     {
@@ -226,33 +273,25 @@
       "capabilities": [
         {
           "version": "47.0.0",
-          "pq_capable": "conditional",
-          "provides": [
-            "ML-KEM",
-            "ML-DSA"
-          ],
-          "evidence": "The APIs are available with AWS-LC or BoringSSL.",
+          "pq_capable": "unknown",
+          "provides": [],
+          "evidence": "The release documents ML-KEM and ML-DSA APIs with AWS-LC or BoringSSL; the library build determines capability.",
           "source": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "48.0.0",
-          "pq_capable": "yes",
-          "provides": [
-            "ML-KEM",
-            "ML-DSA"
-          ],
-          "evidence": "The standard wheels expose the APIs with OpenSSL 3.5.0 or later.",
+          "pq_capable": "unknown",
+          "provides": [],
+          "evidence": "Published wheels link OpenSSL 3.5; source builds depend on the linked OpenSSL.",
           "source": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         },
         {
           "version": "49.0.0",
-          "pq_capable": "yes",
-          "provides": [
-            "ML-DSA X.509 public keys"
-          ],
-          "evidence": "The release adds ML-DSA support for loading X.509 public keys.",
+          "pq_capable": "unknown",
+          "provides": [],
+          "evidence": "The release adds ML-DSA X.509 public-key support; source builds depend on the linked OpenSSL.",
           "source": "https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         }
@@ -265,10 +304,11 @@
       "name": "pynacl",
       "capabilities": [
         {
-          "version": "1.6.2",
+          "version": "0.0.0",
+          "version_upper": "1.6.2",
           "pq_capable": "no",
           "provides": [],
-          "evidence": "The checked release changelog contains no post-quantum API support.",
+          "evidence": "The checked releases through 1.6.2 contain no post-quantum algorithm support.",
           "source": "https://github.com/pyca/pynacl/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         }
@@ -281,10 +321,11 @@
       "name": "pyopenssl",
       "capabilities": [
         {
-          "version": "26.5.1",
-          "pq_capable": "no",
+          "version": "0.0.0",
+          "version_upper": "26.5.1",
+          "pq_capable": "unknown",
           "provides": [],
-          "evidence": "The checked release changelog contains no post-quantum API additions.",
+          "evidence": "No post-quantum API is listed through 26.5.1; TLS capability depends on the OpenSSL linked through cryptography.",
           "source": "https://github.com/pyca/pyopenssl/blob/main/CHANGELOG.rst",
           "confirmed_on": "2026-12-04"
         }
@@ -297,10 +338,11 @@
       "name": "node-forge",
       "capabilities": [
         {
-          "version": "1.4.4",
+          "version": "0.0.0",
+          "version_upper": "1.4.4",
           "pq_capable": "no",
           "provides": [],
-          "evidence": "The checked release changelog contains no post-quantum support.",
+          "evidence": "The checked release notes contain no post-quantum support through 1.4.4.",
           "source": "https://github.com/digitalbazaar/forge/blob/main/CHANGELOG.md https://registry.npmjs.org/node-forge",
           "confirmed_on": "2026-12-04"
         }
@@ -315,10 +357,8 @@
         {
           "version": "6.1.0",
           "pq_capable": "yes",
-          "provides": [
-            "ML-DSA algorithm identifiers"
-          ],
-          "evidence": "The release adds support for ML-DSA algorithm identifiers.",
+          "provides": [],
+          "evidence": "The release adds ML-DSA algorithm identifiers; cryptographic operations use the selected JavaScript runtime.",
           "source": "https://github.com/panva/jose/blob/main/CHANGELOG.md",
           "confirmed_on": "2026-12-04"
         }
@@ -331,10 +371,11 @@
       "name": "jsonwebtoken",
       "capabilities": [
         {
-          "version": "9.0.3",
+          "version": "0.0.0",
+          "version_upper": "9.0.3",
           "pq_capable": "no",
           "provides": [],
-          "evidence": "The checked algorithm table lists no ML-DSA support.",
+          "evidence": "The README algorithm table lists only HS*, RS*, PS*, and ES* algorithms.",
           "source": "https://github.com/auth0/node-jsonwebtoken/blob/master/README.md",
           "confirmed_on": "2026-12-04"
         }
@@ -347,18 +388,28 @@
       "name": "libsodium-wrappers",
       "capabilities": [
         {
+          "version": "0.7.0",
+          "version_upper": "0.8.2",
+          "pq_capable": "no",
+          "provides": [],
+          "evidence": "Releases 0.7.x through 0.8.2 do not expose the confirmed ML-KEM-768 or X-Wing functions.",
+          "source": "https://github.com/jedisct1/libsodium.js/tree/0.8.3/wrapper/symbols https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
+          "confirmed_on": "2026-12-04"
+        },
+        {
           "version": "0.8.3",
           "pq_capable": "yes",
           "provides": [
             "ML-KEM-768",
             "X-Wing"
           ],
-          "evidence": "The published standard build exposes the ML-KEM-768 and X-Wing functions.",
-          "source": "https://github.com/jedisct1/libsodium.js https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
-          "confirmed_on": "2026-12-04"
+          "evidence": "The standard build exposes the ML-KEM-768 and X-Wing functions.",
+          "source": "https://github.com/jedisct1/libsodium.js/tree/0.8.3/wrapper/symbols https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
+          "confirmed_on": "2026-12-04",
+          "version_upper": "0.8.3"
         }
       ],
-      "source": "https://github.com/jedisct1/libsodium.js https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
+      "source": "https://github.com/jedisct1/libsodium.js/tree/0.8.3/wrapper/symbols https://github.com/jedisct1/libsodium/blob/master/ChangeLog",
       "confirmed_on": "2026-12-04"
     }
   ]

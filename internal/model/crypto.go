@@ -61,6 +61,7 @@ const (
 	CryptoNoteSignerKeySizeUnknown        CryptoNoteCode = "signer-key-size-unknown"
 	CryptoNoteEncrypted                   CryptoNoteCode = "encrypted"
 	CryptoNoteNotParsed                   CryptoNoteCode = "not-parsed"
+	CryptoNoteContainerNotRead            CryptoNoteCode = "container-not-read"
 	CryptoNoteSelfSignedSignatureNotRated CryptoNoteCode = "self-signed-signature-not-rated"
 	CryptoNoteDetectionNotImplemented     CryptoNoteCode = "detection-not-implemented"
 )

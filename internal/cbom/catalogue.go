@@ -4,6 +4,9 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"math/big"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,12 +21,12 @@ var catalogueData embed.FS
 type Catalogue struct {
 	version        string
 	rules          map[string]Rule
-	algorithms     map[string]algorithmRow
 	algorithmNames map[string]model.AlgorithmDescriptor
 	algorithmOIDs  map[string]model.AlgorithmDescriptor
 	rsaSizeBands   []sizeBand
 	dhSizeBands    []sizeBand
 	hashes         map[string]hashRow
+	hashOrder      []hashRow
 	transition     transitionDocument
 	libraries      map[string]LibraryRow
 	signing        map[string]SigningRow
@@ -38,21 +41,24 @@ type Rule struct {
 	Version     int                     `json:"version"`
 	Class       model.CryptoClass       `json:"class"`
 	AppliesTo   []model.CryptoAssetKind `json:"applies_to"`
-	Usage       model.CryptoUsage       `json:"usage"`
+	Usage       []model.CryptoUsage     `json:"usage"`
 	SeverityKey string                  `json:"severity_key"`
 	Title       string                  `json:"title"`
 }
 
 // LibraryRow describes confirmed algorithm support for one package family.
 type LibraryRow struct {
-	PURLType     string              `json:"purl_type"`
-	Name         string              `json:"name"`
-	Capabilities []LibraryCapability `json:"capabilities"`
-	Source       string              `json:"source"`
-	ConfirmedOn  string              `json:"confirmed_on"`
+	PURLType       string              `json:"purl_type"`
+	Name           string              `json:"name"`
+	VersionExtract string              `json:"version_extract,omitempty"`
+	Capabilities   []LibraryCapability `json:"capabilities"`
+	Source         string              `json:"source"`
+	ConfirmedOn    string              `json:"confirmed_on"`
 }
 
-// LibraryCapability describes one version range and its known capabilities.
+// LibraryCapability describes an inclusive version range and its complete capability list.
+// Version is the inclusive lower bound. VersionUpper is an optional inclusive upper bound.
+// When lower-bound rows overlap, the row with the greatest lower bound applies.
 type LibraryCapability struct {
 	Version      string   `json:"version"`
 	VersionUpper string   `json:"version_upper,omitempty"`
@@ -63,11 +69,20 @@ type LibraryCapability struct {
 	ConfirmedOn  string   `json:"confirmed_on"`
 }
 
+// SigningScheme describes the algorithm, hash and role for a signing mode.
+type SigningScheme struct {
+	Algorithm   string `json:"algorithm"`
+	Hash        string `json:"hash"`
+	Role        string `json:"role"`
+	Source      string `json:"source,omitempty"`
+	ConfirmedOn string `json:"confirmed_on,omitempty"`
+}
+
 // SigningRow describes what a configured signing mode reports about signatures.
 type SigningRow struct {
-	ProducesSignature bool                  `json:"produces_signature"`
-	Schemes           []model.AlgorithmHash `json:"schemes"`
-	NoteTemplate      string                `json:"note_template"`
+	ProducesSignature bool            `json:"produces_signature"`
+	Schemes           []SigningScheme `json:"schemes"`
+	NoteTemplate      string          `json:"note_template"`
 }
 
 // BundleSettings contains thresholds for grouping certificate bundles.
@@ -87,11 +102,11 @@ type ScopeLists struct {
 }
 
 type catalogueDocument struct {
-	Version string     `json:"version"`
-	Rules   []ruleData `json:"rules"`
-	Notes   []noteData `json:"notes"`
-	Bundle  bundleData `json:"bundle"`
-	Scope   scopeData  `json:"scope"`
+	CatalogueVersion string     `json:"catalogue_version"`
+	Rules            []ruleData `json:"rules"`
+	Notes            []noteData `json:"notes"`
+	Bundle           bundleData `json:"bundle"`
+	Scope            scopeData  `json:"scope"`
 }
 
 type ruleData struct {
@@ -201,27 +216,32 @@ func LoadCatalogue() (*Catalogue, error) {
 	if err := readCatalogueFile("data/algorithms.json", &algorithms); err != nil {
 		return nil, err
 	}
-	return newCatalogue(doc, algorithms)
+	var transition transitionDocument
+	if err := readCatalogueFile("data/transition.json", &transition); err != nil {
+		return nil, err
+	}
+	var libraries libraryDocument
+	if err := readCatalogueFile("data/libraries.json", &libraries); err != nil {
+		return nil, err
+	}
+	var signing signingDocument
+	if err := readCatalogueFile("data/signing.json", &signing); err != nil {
+		return nil, err
+	}
+	return newCatalogue(doc, algorithms, transition, libraries, signing)
 }
 
-func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalogue, error) {
-	if strings.TrimSpace(doc.Version) == "" {
+func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transition transitionDocument, libraries libraryDocument, signing signingDocument) (*Catalogue, error) {
+	if strings.TrimSpace(doc.CatalogueVersion) == "" {
 		return nil, fmt.Errorf("catalogue version is required")
-	}
-	if err := validateMetadata("bundle settings", doc.Bundle.Source, doc.Bundle.ConfirmedOn); err != nil {
-		return nil, err
-	}
-	if err := validateMetadata("scope lists", doc.Scope.Source, doc.Scope.ConfirmedOn); err != nil {
-		return nil, err
 	}
 	if len(doc.Scope.Checked) == 0 || len(doc.Scope.RecordedNotParsed) == 0 || len(doc.Scope.NotChecked) == 0 ||
 		len(doc.Scope.Limits) == 0 || len(doc.Scope.DoesNotProve) == 0 || doc.Scope.TransitionSentence == "" {
 		return nil, fmt.Errorf("catalogue scope lists are incomplete")
 	}
 	catalogue := &Catalogue{
-		version:        doc.Version,
+		version:        doc.CatalogueVersion,
 		rules:          make(map[string]Rule, len(doc.Rules)),
-		algorithms:     make(map[string]algorithmRow, len(algorithms.Algorithms)),
 		algorithmNames: make(map[string]model.AlgorithmDescriptor, len(algorithms.Algorithms)),
 		algorithmOIDs:  make(map[string]model.AlgorithmDescriptor),
 		rsaSizeBands:   append([]sizeBand(nil), algorithms.RSASizeBands...),
@@ -234,13 +254,25 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 		notes:          make(map[string]string, len(doc.Notes)),
 	}
 	for _, row := range doc.Rules {
-		if err := validateMetadata("rule "+row.ID, row.Source, row.ConfirmedOn); err != nil {
-			return nil, err
+		if row.Source != "" || row.ConfirmedOn != "" {
+			if err := validateMetadata("rule "+row.ID, row.Source, row.ConfirmedOn); err != nil {
+				return nil, err
+			}
 		}
 		rule := row.Rule
 		if rule.ID == "" || rule.Version < 1 || !validCryptoClass(rule.Class) || len(rule.AppliesTo) == 0 ||
-			rule.Usage == "" || rule.SeverityKey == "" || rule.Title == "" {
+			len(rule.Usage) == 0 || rule.SeverityKey == "" || rule.Title == "" {
 			return nil, fmt.Errorf("rule has incomplete identity or classification")
+		}
+		for _, kind := range rule.AppliesTo {
+			if !validCryptoAssetKind(kind) {
+				return nil, fmt.Errorf("rule %q has invalid asset kind %q", rule.ID, kind)
+			}
+		}
+		for _, usage := range rule.Usage {
+			if !validCryptoUsage(usage) {
+				return nil, fmt.Errorf("rule %q has invalid usage %q", rule.ID, usage)
+			}
 		}
 		if _, exists := catalogue.rules[rule.ID]; exists {
 			return nil, fmt.Errorf("duplicate rule ID %q", rule.ID)
@@ -250,11 +282,12 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 	if len(catalogue.rules) == 0 {
 		return nil, fmt.Errorf("catalogue contains no rules")
 	}
+	canonicalAlgorithms := make(map[string]string, len(algorithms.Algorithms))
 	for _, row := range algorithms.Algorithms {
 		if err := validateMetadata("algorithm "+row.Name, row.Source, row.ConfirmedOn); err != nil {
 			return nil, err
 		}
-		if row.Name == "" || row.Primitive == "" || !validCryptoClass(row.Class) {
+		if row.Name == "" || !validPrimitive(row.Primitive) || !validCryptoClass(row.Class) {
 			return nil, fmt.Errorf("algorithm has incomplete identity or classification")
 		}
 		if row.Detection != "implemented" && row.Detection != "not-implemented" {
@@ -264,10 +297,10 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 			return nil, fmt.Errorf("algorithm %q has no detection note", row.Name)
 		}
 		key := normalize(row.Name)
-		if _, exists := catalogue.algorithms[key]; exists {
+		if _, exists := canonicalAlgorithms[key]; exists {
 			return nil, fmt.Errorf("duplicate algorithm name %q", row.Name)
 		}
-		catalogue.algorithms[key] = row
+		canonicalAlgorithms[key] = row.Name
 		if err := catalogue.addAlgorithmName(row.Name, row.AlgorithmDescriptor); err != nil {
 			return nil, err
 		}
@@ -298,17 +331,18 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 		if row.Name == "" || !validCryptoClass(row.Class) {
 			return nil, fmt.Errorf("hash has incomplete identity or classification")
 		}
-		catalogue.hashes[normalizeHash(row.Name)] = row
+		key := normalizeHash(row.Name)
+		if _, exists := catalogue.hashes[key]; exists {
+			return nil, fmt.Errorf("duplicate hash name %q", row.Name)
+		}
+		catalogue.hashes[key] = row
+		catalogue.hashOrder = append(catalogue.hashOrder, row)
 	}
-	var err error
-	catalogue.transition, err = loadTransition()
-	if err != nil {
+	catalogue.hashOrder = orderHashRows(catalogue.hashOrder)
+	if err := validateTransition(transition); err != nil {
 		return nil, err
 	}
-	var libraries libraryDocument
-	if err := readCatalogueFile("data/libraries.json", &libraries); err != nil {
-		return nil, err
-	}
+	catalogue.transition = transition
 	for _, row := range libraries.Libraries {
 		if err := validateMetadata("library "+row.Name, row.Source, row.ConfirmedOn); err != nil {
 			return nil, err
@@ -316,12 +350,18 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 		if row.PURLType == "" || row.Name == "" || len(row.Capabilities) == 0 {
 			return nil, fmt.Errorf("library row has incomplete identity or capability")
 		}
+		if row.VersionExtract != "" {
+			pattern, err := regexp.Compile(row.VersionExtract)
+			if err != nil || pattern.NumSubexp() != 1 {
+				return nil, fmt.Errorf("library %q has invalid version_extract pattern", row.Name)
+			}
+		}
 		for _, capability := range row.Capabilities {
 			if err := validateMetadata("library capability "+row.Name, capability.Source, capability.ConfirmedOn); err != nil {
 				return nil, err
 			}
-			if capability.Version == "" || capability.PQCapable == "" || capability.Evidence == "" {
-				return nil, fmt.Errorf("library capability %q has incomplete version or evidence", row.Name)
+			if err := validateLibraryCapability(row.Name, capability, canonicalAlgorithms); err != nil {
+				return nil, err
 			}
 		}
 		key := libraryKey(row.PURLType, row.Name)
@@ -330,16 +370,24 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 		}
 		catalogue.libraries[key] = cloneLibrary(row)
 	}
-	var signing signingDocument
-	if err := readCatalogueFile("data/signing.json", &signing); err != nil {
-		return nil, err
-	}
 	for _, row := range signing.Signing {
-		if err := validateMetadata("signing mode "+row.Mode, row.Source, row.ConfirmedOn); err != nil {
-			return nil, err
+		if row.Source != "" || row.ConfirmedOn != "" {
+			if err := validateMetadata("signing mode "+row.Mode, row.Source, row.ConfirmedOn); err != nil {
+				return nil, err
+			}
 		}
 		if row.Mode == "" || row.NoteTemplate == "" {
 			return nil, fmt.Errorf("signing row has incomplete identity or note")
+		}
+		for _, scheme := range row.Schemes {
+			if scheme.Algorithm == "" || scheme.Hash == "" || scheme.Role == "" {
+				return nil, fmt.Errorf("signing mode %q has an incomplete scheme", row.Mode)
+			}
+			if scheme.Source != "" || scheme.ConfirmedOn != "" {
+				if err := validateMetadata("signing scheme "+scheme.Algorithm, scheme.Source, scheme.ConfirmedOn); err != nil {
+					return nil, err
+				}
+			}
 		}
 		key := normalize(row.Mode)
 		if _, exists := catalogue.signing[key]; exists {
@@ -348,8 +396,10 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument) (*Catalog
 		catalogue.signing[key] = cloneSigningRow(row.SigningRow)
 	}
 	for _, note := range doc.Notes {
-		if err := validateMetadata("note "+note.Code, note.Source, note.ConfirmedOn); err != nil {
-			return nil, err
+		if note.Source != "" || note.ConfirmedOn != "" {
+			if err := validateMetadata("note "+note.Code, note.Source, note.ConfirmedOn); err != nil {
+				return nil, err
+			}
 		}
 		if note.Code == "" || note.Text == "" {
 			return nil, fmt.Errorf("catalogue note has incomplete identity or text")
@@ -376,32 +426,28 @@ func readCatalogueFile(name string, target any) error {
 	return nil
 }
 
-func loadTransition() (transitionDocument, error) {
-	var transition transitionDocument
-	if err := readCatalogueFile("data/transition.json", &transition); err != nil {
-		return transitionDocument{}, err
-	}
+func validateTransition(transition transitionDocument) error {
 	if transition.Source == "" || transition.SourceStatus == "" || transition.SourceURL == "" {
-		return transitionDocument{}, fmt.Errorf("transition source metadata is incomplete")
+		return fmt.Errorf("transition source metadata is incomplete")
 	}
 	if _, err := time.Parse("2006-01-02", transition.SourceDate); err != nil {
-		return transitionDocument{}, fmt.Errorf("transition source date is invalid: %w", err)
+		return fmt.Errorf("transition source date is invalid: %w", err)
 	}
 	if err := validateMetadata("transition", transition.SourceURL, transition.ConfirmedOn); err != nil {
-		return transitionDocument{}, err
+		return err
 	}
 	if len(transition.Bands) == 0 || len(transition.AppliesToClasses) == 0 {
-		return transitionDocument{}, fmt.Errorf("transition bands and classes are required")
+		return fmt.Errorf("transition bands and classes are required")
 	}
 	for _, band := range transition.Bands {
 		if band.ID == "" || band.Usage == "" || band.MinBits < 1 || (band.MaxBits != 0 && band.MaxBits < band.MinBits) {
-			return transitionDocument{}, fmt.Errorf("transition band has invalid bounds or identity")
+			return fmt.Errorf("transition band has invalid bounds or identity")
 		}
 		if err := validateMetadata("transition band "+band.ID, band.Source, band.ConfirmedOn); err != nil {
-			return transitionDocument{}, err
+			return err
 		}
 	}
-	return transition, nil
+	return nil
 }
 
 func validateMetadata(label, source, confirmedOn string) error {
@@ -435,6 +481,183 @@ func validCryptoClass(class model.CryptoClass) bool {
 	default:
 		return false
 	}
+}
+
+func validCryptoAssetKind(kind model.CryptoAssetKind) bool {
+	switch kind {
+	case model.CryptoAssetCertificate, model.CryptoAssetPrivateKey, model.CryptoAssetPublicKey,
+		model.CryptoAssetParameters, model.CryptoAssetCertificateBundle, model.CryptoAssetLibrary,
+		model.CryptoAssetSigningScheme, model.CryptoAssetProtocol:
+		return true
+	default:
+		return false
+	}
+}
+
+func validCryptoUsage(usage model.CryptoUsage) bool {
+	switch usage {
+	case model.CryptoUsageSignature, model.CryptoUsageKeyExchange, model.CryptoUsageUndetermined,
+		model.CryptoUsageNotApplicable, model.CryptoUsage("any"):
+		return true
+	default:
+		return false
+	}
+}
+
+func validPrimitive(primitive string) bool {
+	switch primitive {
+	case "drbg", "mac", "block-cipher", "stream-cipher", "signature", "hash", "pke", "xof",
+		"kdf", "key-agree", "kem", "ae", "combiner", "other", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateLibraryCapability(name string, capability LibraryCapability, canonicalAlgorithms map[string]string) error {
+	if capability.Version == "" || capability.Evidence == "" {
+		return fmt.Errorf("library capability %q has incomplete version or evidence", name)
+	}
+	if capability.PQCapable != "yes" && capability.PQCapable != "no" && capability.PQCapable != "unknown" {
+		return fmt.Errorf("library capability %q has invalid pq_capable %q", name, capability.PQCapable)
+	}
+	if capability.PQCapable == "no" {
+		if capability.VersionUpper == "" {
+			return fmt.Errorf("negative library capability %q has no confirmed upper version", name)
+		}
+		if len(capability.Provides) > 0 {
+			return fmt.Errorf("negative library capability %q lists provided algorithms", name)
+		}
+	}
+	if _, err := compareVersions(capability.Version, capability.Version); err != nil {
+		return fmt.Errorf("library capability %q has invalid lower version %q", name, capability.Version)
+	}
+	if capability.VersionUpper != "" {
+		comparison, err := compareVersions(capability.Version, capability.VersionUpper)
+		if err != nil || comparison > 0 {
+			return fmt.Errorf("library capability %q has invalid version range %q..%q", name, capability.Version, capability.VersionUpper)
+		}
+	}
+	seen := make(map[string]bool, len(capability.Provides))
+	for _, provided := range capability.Provides {
+		canonical, exists := canonicalAlgorithms[normalize(provided)]
+		if !exists || canonical != provided {
+			return fmt.Errorf("library capability %q provides non-catalogue algorithm %q", name, provided)
+		}
+		if seen[provided] {
+			return fmt.Errorf("library capability %q repeats provided algorithm %q", name, provided)
+		}
+		seen[provided] = true
+	}
+	return nil
+}
+
+func orderHashRows(rows []hashRow) []hashRow {
+	ordered := append([]hashRow(nil), rows...)
+	sort.Slice(ordered, func(i, j int) bool {
+		left := normalizeHash(ordered[i].Name)
+		right := normalizeHash(ordered[j].Name)
+		if len(left) != len(right) {
+			return len(left) > len(right)
+		}
+		return left < right
+	})
+	return ordered
+}
+
+func compareVersions(left, right string) (int, error) {
+	leftCore, leftPre, err := splitVersion(left)
+	if err != nil {
+		return 0, err
+	}
+	rightCore, rightPre, err := splitVersion(right)
+	if err != nil {
+		return 0, err
+	}
+	for i := 0; i < len(leftCore) || i < len(rightCore); i++ {
+		leftPart, rightPart := "0", "0"
+		if i < len(leftCore) {
+			leftPart = leftCore[i]
+		}
+		if i < len(rightCore) {
+			rightPart = rightCore[i]
+		}
+		leftNumber, _ := new(big.Int).SetString(leftPart, 10)
+		rightNumber, _ := new(big.Int).SetString(rightPart, 10)
+		if comparison := leftNumber.Cmp(rightNumber); comparison != 0 {
+			return comparison, nil
+		}
+	}
+	if leftPre == "" && rightPre != "" {
+		return 1, nil
+	}
+	if leftPre != "" && rightPre == "" {
+		return -1, nil
+	}
+	if leftPre == "" {
+		return 0, nil
+	}
+	return comparePrerelease(leftPre, rightPre), nil
+}
+
+func splitVersion(version string) ([]string, string, error) {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	version = strings.TrimPrefix(version, "V")
+	if version == "" {
+		return nil, "", fmt.Errorf("version is empty")
+	}
+	if strings.Count(version, "+") > 1 {
+		return nil, "", fmt.Errorf("version has multiple build separators")
+	}
+	version = strings.SplitN(version, "+", 2)[0]
+	parts := strings.SplitN(version, "-", 2)
+	core, prerelease := parts[0], ""
+	if len(parts) == 2 {
+		prerelease = parts[1]
+		if prerelease == "" {
+			return nil, "", fmt.Errorf("version has empty prerelease")
+		}
+	}
+	coreParts := strings.Split(core, ".")
+	for _, part := range coreParts {
+		if part == "" {
+			return nil, "", fmt.Errorf("version has empty numeric component")
+		}
+		if _, ok := new(big.Int).SetString(part, 10); !ok {
+			return nil, "", fmt.Errorf("version has non-numeric component %q", part)
+		}
+	}
+	return coreParts, prerelease, nil
+}
+
+func comparePrerelease(left, right string) int {
+	leftParts, rightParts := strings.Split(left, "."), strings.Split(right, ".")
+	for i := 0; i < len(leftParts) || i < len(rightParts); i++ {
+		if i == len(leftParts) {
+			return -1
+		}
+		if i == len(rightParts) {
+			return 1
+		}
+		leftPart, rightPart := leftParts[i], rightParts[i]
+		leftNumber, leftNumeric := new(big.Int).SetString(leftPart, 10)
+		rightNumber, rightNumeric := new(big.Int).SetString(rightPart, 10)
+		switch {
+		case leftNumeric && rightNumeric:
+			if comparison := leftNumber.Cmp(rightNumber); comparison != 0 {
+				return comparison
+			}
+		case leftNumeric:
+			return -1
+		case rightNumeric:
+			return 1
+		case leftPart < rightPart:
+			return -1
+		case leftPart > rightPart:
+			return 1
+		}
+	}
+	return 0
 }
 
 func normalize(value string) string {
@@ -487,12 +710,12 @@ func (c *Catalogue) AlgorithmByName(name string) (model.AlgorithmDescriptor, boo
 
 // RSA returns an RSA descriptor classified by its key size band.
 func (c *Catalogue) RSA(bits int) model.AlgorithmDescriptor {
-	return c.sizedDescriptor("RSA", "rsa", "signature", "", bits, c.rsaSizeBands)
+	return c.sizedDescriptor("RSA", "rsa", "pke", "", bits, c.rsaSizeBands)
 }
 
 // DH returns a finite-field Diffie-Hellman descriptor classified by its key size band.
 func (c *Catalogue) DH(bits int) model.AlgorithmDescriptor {
-	return c.sizedDescriptor("DH", "diffie-hellman", "key-agreement", "", bits, c.dhSizeBands)
+	return c.sizedDescriptor("DH", "diffie-hellman", "key-agree", "", bits, c.dhSizeBands)
 }
 
 func (c *Catalogue) sizedDescriptor(name, family, primitive, oid string, bits int, bands []sizeBand) model.AlgorithmDescriptor {
@@ -530,8 +753,8 @@ func (c *Catalogue) SignatureAlgorithm(name string) model.AlgorithmDescriptor {
 		Name: name, Family: "signature", Primitive: "signature", Class: model.CryptoClassUnclassified,
 	}
 	normalizedName := normalizeHash(name)
-	for key, hash := range c.hashes {
-		if strings.Contains(normalizedName, key) {
+	for _, hash := range c.hashOrder {
+		if strings.Contains(normalizedName, normalizeHash(hash.Name)) {
 			descriptor.ClassicalSecurityBits = hash.ClassicalSecurityBits
 			descriptor.Class = hash.Class
 			break
@@ -615,6 +838,50 @@ func (c *Catalogue) Library(purlType, name string) (LibraryRow, bool) {
 	return cloneLibrary(row), ok
 }
 
+// CapabilityForVersion returns the most specific capability row that covers a version.
+// The version lower bound and optional upper bound are both inclusive; each row's Provides
+// slice is complete for the selected range.
+func (row LibraryRow) CapabilityForVersion(version string) (LibraryCapability, bool) {
+	if row.VersionExtract != "" {
+		pattern, err := regexp.Compile(row.VersionExtract)
+		if err != nil {
+			return LibraryCapability{}, false
+		}
+		match := pattern.FindStringSubmatch(version)
+		if len(match) != 2 {
+			return LibraryCapability{}, false
+		}
+		version = match[1]
+	}
+	var selected *LibraryCapability
+	for i := range row.Capabilities {
+		capability := &row.Capabilities[i]
+		lowerComparison, err := compareVersions(version, capability.Version)
+		if err != nil || lowerComparison < 0 {
+			continue
+		}
+		if capability.VersionUpper != "" {
+			upperComparison, err := compareVersions(version, capability.VersionUpper)
+			if err != nil || upperComparison > 0 {
+				continue
+			}
+		}
+		if selected == nil {
+			selected = capability
+			continue
+		}
+		if comparison, err := compareVersions(capability.Version, selected.Version); err == nil && comparison > 0 {
+			selected = capability
+		}
+	}
+	if selected == nil {
+		return LibraryCapability{}, false
+	}
+	result := *selected
+	result.Provides = append([]string(nil), selected.Provides...)
+	return result, true
+}
+
 // Signing returns the catalogue row for a signing mode.
 func (c *Catalogue) Signing(mode string) (SigningRow, bool) {
 	row, ok := c.signing[normalize(mode)]
@@ -638,11 +905,12 @@ func (c *Catalogue) TransitionSource() string {
 
 // NoteText returns the public note text for a catalogue note code.
 func (c *Catalogue) NoteText(code string) string {
-	return c.notes[string(code)]
+	return c.notes[code]
 }
 
 func cloneRule(rule Rule) Rule {
 	rule.AppliesTo = append([]model.CryptoAssetKind(nil), rule.AppliesTo...)
+	rule.Usage = append([]model.CryptoUsage(nil), rule.Usage...)
 	return rule
 }
 
@@ -655,7 +923,7 @@ func cloneLibrary(row LibraryRow) LibraryRow {
 }
 
 func cloneSigningRow(row SigningRow) SigningRow {
-	row.Schemes = append([]model.AlgorithmHash(nil), row.Schemes...)
+	row.Schemes = append([]SigningScheme(nil), row.Schemes...)
 	return row
 }
 
