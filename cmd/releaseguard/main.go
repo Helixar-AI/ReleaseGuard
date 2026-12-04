@@ -142,8 +142,8 @@ func newSBOMCmd() *cobra.Command {
 			return app.SBOM(args[0], format, out, cfgFile, enrichCVE)
 		},
 	}
-	cmd.Flags().String("format", "cyclonedx", "output format: cyclonedx, spdx")
-	cmd.Flags().String("out", "", "write SBOM to file (default: .releaseguard/sbom.cdx.json)")
+	cmd.Flags().String("format", "cyclonedx", "output format: cyclonedx, spdx, releaseguard-json")
+	cmd.Flags().String("out", "", "write SBOM to file (default depends on format)")
 	cmd.Flags().Bool("enrich-cve", false, "enrich SBOM with VEX data from OSV.dev")
 	return cmd
 }

@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 
+	"github.com/Helixar-AI/ReleaseGuard/internal/cdx"
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/sbom"
 )
@@ -13,14 +15,13 @@ func SBOM(path, format, out, configPath string, enrichCVE bool) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	sourceDateEpoch, err := cdx.SourceDateEpochFromEnv()
+	if err != nil {
+		return fmt.Errorf("reading source date epoch: %w", err)
+	}
 
 	if out == "" {
-		switch format {
-		case "spdx":
-			out = cfg.Output.Directory + "/sbom.spdx.json"
-		default:
-			out = cfg.Output.Directory + "/sbom.cdx.json"
-		}
+		out = defaultSBOMOut(format, cfg.Output.Directory)
 	}
 
 	if err := config.EnsureEvidenceDir(cfg.Output.Directory); err != nil {
@@ -42,11 +43,27 @@ func SBOM(path, format, out, configPath string, enrichCVE bool) error {
 		}
 	}
 
-	if err := engine.Write(bill, format, out); err != nil {
+	meta := cdx.Meta{
+		ToolVersion:     Version,
+		ProjectName:     cfg.Project.Name,
+		SourceDateEpoch: sourceDateEpoch,
+	}
+	if err := engine.Write(bill, format, out, meta); err != nil {
 		return fmt.Errorf("writing SBOM: %w", err)
 	}
 
 	fmt.Printf("  %d components found\n", bill.Total)
 	fmt.Printf("  SBOM written to %s\n", out)
 	return nil
+}
+
+func defaultSBOMOut(format, dir string) string {
+	name := "sbom.cdx.json"
+	switch format {
+	case "spdx":
+		name = "sbom.spdx.json"
+	case "releaseguard-json":
+		name = "sbom.releaseguard.json"
+	}
+	return filepath.Join(dir, name)
 }
