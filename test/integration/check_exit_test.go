@@ -13,6 +13,7 @@ func TestCLI_Check_ExitCodeAndStreams(t *testing.T) {
 		wantExitCode int
 		wantStdout   string
 		wantStderr   string
+		wantNoPolicy bool
 	}{
 		{
 			name:         "policy failure",
@@ -25,6 +26,13 @@ func TestCLI_Check_ExitCodeAndStreams(t *testing.T) {
 			fixture:      "clean-dist",
 			wantExitCode: 0,
 			wantStdout:   "Policy PASSED.",
+		},
+		{
+			name:         "unreadable path",
+			fixture:      "missing-path",
+			wantExitCode: 1,
+			wantStderr:   "collecting artifacts",
+			wantNoPolicy: true,
 		},
 	}
 
@@ -45,6 +53,9 @@ func TestCLI_Check_ExitCodeAndStreams(t *testing.T) {
 			}
 			if tt.wantStderr != "" && strings.Contains(stdout, "Policy PASSED") {
 				t.Errorf("stdout contains a pass message after policy failure:\n%s", stdout)
+			}
+			if tt.wantNoPolicy && (strings.Contains(stdout, "Policy PASSED") || strings.Contains(stderr, "Policy FAILED")) {
+				t.Errorf("error exit reported a policy outcome\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 			}
 		})
 	}

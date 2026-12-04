@@ -5,12 +5,14 @@ import (
 	"os"
 	"time"
 
+	"github.com/Helixar-AI/ReleaseGuard/internal/cbom"
 	"github.com/Helixar-AI/ReleaseGuard/internal/collect"
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/issue"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 	"github.com/Helixar-AI/ReleaseGuard/internal/policy"
 	"github.com/Helixar-AI/ReleaseGuard/internal/report"
+	"github.com/Helixar-AI/ReleaseGuard/internal/sbom"
 	"github.com/Helixar-AI/ReleaseGuard/internal/scan"
 )
 
@@ -68,6 +70,22 @@ func Check(opts CheckOptions) (CheckOutcome, error) {
 	if err != nil {
 		return CheckOutcome{}, fmt.Errorf("scanning: %w", err)
 	}
+	var cryptoInventory *model.CryptoInventory
+	if cbomEnabled(opts.CBOM, cfg) {
+		bill, err := sbom.NewEngine(cfg).Generate(path)
+		if err != nil {
+			return CheckOutcome{}, fmt.Errorf("generating SBOM for CBOM: %w", err)
+		}
+		inventory, data, err := buildCBOM(path, artifacts, bill.Components, cfg)
+		if err != nil {
+			return CheckOutcome{}, err
+		}
+		cryptoInventory = inventory
+		if err := writeCBOM(cbomPath(opts.CBOMOut, cfg), data); err != nil {
+			return CheckOutcome{}, err
+		}
+		findings = append(findings, cbom.Findings(cryptoInventory)...)
+	}
 	fmt.Printf("  Found %d findings\n", len(findings))
 
 	// Policy
@@ -83,6 +101,7 @@ func Check(opts CheckOptions) (CheckOutcome, error) {
 		PolicyResult: result,
 		EvidenceDir:  cfg.Output.Directory,
 		Timestamp:    time.Now().UTC().Format(time.RFC3339),
+		Crypto:       cryptoInventory,
 	}
 
 	// Report
