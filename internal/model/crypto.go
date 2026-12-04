@@ -178,6 +178,18 @@ type BundleInfo struct {
 	FileSHA256        string      `json:"file_sha256"`
 }
 
+// MarshalJSON serializes nil bundle count lists as empty arrays.
+func (b BundleInfo) MarshalJSON() ([]byte, error) {
+	type bundle BundleInfo
+	if b.ByAlgorithm == nil {
+		b.ByAlgorithm = []NameCount{}
+	}
+	if b.ByClass == nil {
+		b.ByClass = []NameCount{}
+	}
+	return json.Marshal(bundle(b))
+}
+
 // LibraryInfo records a crypto library and its capability.
 type LibraryInfo struct {
 	PURL      string   `json:"purl"`
@@ -243,6 +255,27 @@ type ScopeStatement struct {
 	TransitionSource   string      `json:"transition_source"`
 	CatalogueVersion   string      `json:"catalogue_version"`
 	Backend            BackendInfo `json:"backend"`
+}
+
+// MarshalJSON serializes nil scope lists as empty arrays.
+func (s ScopeStatement) MarshalJSON() ([]byte, error) {
+	type scope ScopeStatement
+	if s.Checked == nil {
+		s.Checked = []string{}
+	}
+	if s.RecordedNotParsed == nil {
+		s.RecordedNotParsed = []string{}
+	}
+	if s.NotChecked == nil {
+		s.NotChecked = []string{}
+	}
+	if s.Limits == nil {
+		s.Limits = []string{}
+	}
+	if s.DoesNotProve == nil {
+		s.DoesNotProve = []string{}
+	}
+	return json.Marshal(scope(s))
 }
 
 // Text renders the scope statement as seven public lines.

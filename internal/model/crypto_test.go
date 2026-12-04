@@ -9,62 +9,84 @@ import (
 )
 
 func TestCryptoTypes_NoByteSliceFields(t *testing.T) {
-	types := []reflect.Type{
-		reflect.TypeOf(CryptoAssetKind("")),
-		reflect.TypeOf(CryptoClass("")),
-		reflect.TypeOf(CryptoUsage("")),
-		reflect.TypeOf(CryptoDetection("")),
-		reflect.TypeOf(CryptoNoteCode("")),
-		reflect.TypeOf(FingerprintScheme("")),
-		reflect.TypeOf(SkippedFileReason("")),
-		reflect.TypeOf(AlgorithmDescriptor{}),
-		reflect.TypeOf(TransitionDates{}),
-		reflect.TypeOf(RuleRef{}),
-		reflect.TypeOf(Classification{}),
-		reflect.TypeOf(Fingerprint{}),
-		reflect.TypeOf(Occurrence{}),
-		reflect.TypeOf(CertificateInfo{}),
-		reflect.TypeOf(KeyInfo{}),
-		reflect.TypeOf(NameCount{}),
-		reflect.TypeOf(BundleInfo{}),
-		reflect.TypeOf(LibraryInfo{}),
-		reflect.TypeOf(AlgorithmHash{}),
-		reflect.TypeOf(SigningInfo{}),
-		reflect.TypeOf(CryptoAsset{}),
-		reflect.TypeOf(SkippedFile{}),
-		reflect.TypeOf(BackendInfo{}),
-		reflect.TypeOf(ScopeStatement{}),
-		reflect.TypeOf(CryptoInventory{}),
+	assertNoByteSlice(t, reflect.TypeOf(CryptoInventory{}), make(map[reflect.Type]bool))
+}
+
+func TestCryptoTypes_WalkerFlagsUnsupportedFieldKinds(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  reflect.Type
+	}{
+		{
+			name: "byte array",
+			typ: reflect.TypeOf(struct {
+				Seed [32]byte
+			}{}),
+		},
+		{
+			name: "map",
+			typ: reflect.TypeOf(struct {
+				Values map[string]string
+			}{}),
+		},
+		{
+			name: "interface",
+			typ: reflect.TypeOf(struct {
+				Value interface{}
+			}{}),
+		},
+		{
+			name: "byte slice",
+			typ: reflect.TypeOf(struct {
+				Bytes []uint8
+			}{}),
+		},
 	}
 
-	for _, typ := range types {
-		t.Run(typ.String(), func(t *testing.T) {
-			assertNoByteSlice(t, typ, make(map[reflect.Type]bool))
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if !containsForbiddenModelField(test.typ, make(map[reflect.Type]bool)) {
+				t.Errorf("walker did not flag %s field in %s", test.name, test.typ)
+			}
 		})
 	}
 }
 
 func assertNoByteSlice(t *testing.T, typ reflect.Type, seen map[reflect.Type]bool) {
 	t.Helper()
+	if containsForbiddenModelField(typ, seen) {
+		t.Errorf("%s contains a byte slice or unsupported field kind", typ)
+	}
+}
+
+func containsForbiddenModelField(typ reflect.Type, seen map[reflect.Type]bool) bool {
 	if seen[typ] {
-		return
+		return false
 	}
 	seen[typ] = true
 
 	switch typ.Kind() {
 	case reflect.Slice:
 		if typ.Elem().Kind() == reflect.Uint8 {
-			t.Errorf("%s contains a byte slice", typ)
-			return
+			return true
 		}
-		assertNoByteSlice(t, typ.Elem(), seen)
-	case reflect.Array, reflect.Ptr:
-		assertNoByteSlice(t, typ.Elem(), seen)
+	case reflect.Array:
+		if typ.Elem().Kind() == reflect.Uint8 {
+			return true
+		}
+		return containsForbiddenModelField(typ.Elem(), seen)
+	case reflect.Ptr:
+		return containsForbiddenModelField(typ.Elem(), seen)
+	case reflect.Map, reflect.Interface:
+		return true
 	case reflect.Struct:
 		for i := 0; i < typ.NumField(); i++ {
-			assertNoByteSlice(t, typ.Field(i).Type, seen)
+			if containsForbiddenModelField(typ.Field(i).Type, seen) {
+				return true
+			}
 		}
 	}
+	return false
 }
 
 func TestCryptoInventory_JSONTags(t *testing.T) {
@@ -236,6 +258,78 @@ func TestCryptoInventory_EmptyAssetsIsArray(t *testing.T) {
 	}
 }
 
+func TestCryptoJSON_NilAlwaysPresentSlicesAreArrays(t *testing.T) {
+	inventoryData, err := json.Marshal(CryptoInventory{})
+	if err != nil {
+		t.Fatalf("marshal empty inventory: %v", err)
+	}
+	inventory := jsonObject(t, json.RawMessage(inventoryData))
+	assertJSONEmptyArray(t, inventory, "assets")
+	scope := jsonObjectField(t, inventory, "scope")
+	for _, field := range []string{"checked", "recorded_not_parsed", "not_checked", "limits", "does_not_prove"} {
+		assertJSONEmptyArray(t, scope, field)
+	}
+
+	bundleData, err := json.Marshal(BundleInfo{})
+	if err != nil {
+		t.Fatalf("marshal empty bundle info: %v", err)
+	}
+	bundle := jsonObject(t, json.RawMessage(bundleData))
+	assertJSONEmptyArray(t, bundle, "by_algorithm")
+	assertJSONEmptyArray(t, bundle, "by_class")
+}
+
+func TestCryptoJSON_ZeroValuesIncludeRequiredFields(t *testing.T) {
+	tests := []struct {
+		name  string
+		value interface{}
+		keys  []string
+	}{
+		{"inventory", CryptoInventory{}, []string{"assets", "backend", "catalogue_version", "scope"}},
+		{"backend", BackendInfo{}, []string{"name", "version"}},
+		{"scope", ScopeStatement{}, []string{"backend", "catalogue_version", "checked", "does_not_prove", "limits", "not_checked", "recorded_not_parsed", "transition_sentence", "transition_source"}},
+		{"skipped file", SkippedFile{}, []string{"path", "reason"}},
+		{"asset", CryptoAsset{}, []string{"classification", "detection", "fingerprint", "kind", "name", "ref"}},
+		{"algorithm", AlgorithmDescriptor{}, []string{"class", "family", "name", "nist_quantum_level", "primitive"}},
+		{"classification", Classification{}, []string{"class", "usage"}},
+		{"rule reference", RuleRef{}, []string{"id", "version"}},
+		{"transition dates", TransitionDates{}, []string{"source", "source_status"}},
+		{"fingerprint", Fingerprint{}, []string{"scheme"}},
+		{"occurrence", Occurrence{}, []string{"path"}},
+		{"certificate info", CertificateInfo{}, []string{"format", "is_ca", "issuer", "not_after", "not_before", "self_signed", "subject"}},
+		{"key info", KeyInfo{}, []string{"encrypted", "format", "type"}},
+		{"bundle info", BundleInfo{}, []string{"by_algorithm", "by_class", "count", "deprecated_members", "file_sha256", "unparsed"}},
+		{"library info", LibraryInfo{}, []string{"evidence", "pq_capable", "purl", "version"}},
+		{"signing info", SigningInfo{}, []string{"configured", "mode", "note", "performed"}},
+		{"name count", NameCount{}, []string{"count", "name"}},
+		{"algorithm hash", AlgorithmHash{}, []string{"algorithm", "hash"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			data, err := json.Marshal(test.value)
+			if err != nil {
+				t.Fatalf("marshal zero value: %v", err)
+			}
+			assertJSONKeys(t, jsonObject(t, json.RawMessage(data)), test.keys...)
+
+			switch test.value.(type) {
+			case CryptoInventory:
+				object := jsonObject(t, json.RawMessage(data))
+				assertJSONKeys(t, jsonObjectField(t, object, "backend"), "name", "version")
+				assertJSONKeys(t, jsonObjectField(t, object, "scope"), "backend", "catalogue_version", "checked", "does_not_prove", "limits", "not_checked", "recorded_not_parsed", "transition_sentence", "transition_source")
+			case CryptoAsset:
+				object := jsonObject(t, json.RawMessage(data))
+				assertJSONKeys(t, jsonObjectField(t, object, "fingerprint"), "scheme")
+				assertJSONKeys(t, jsonObjectField(t, object, "classification"), "class", "usage")
+			case ScopeStatement:
+				object := jsonObject(t, json.RawMessage(data))
+				assertJSONKeys(t, jsonObjectField(t, object, "backend"), "name", "version")
+			}
+		})
+	}
+}
+
 func TestScopeStatement_TextSevenLines(t *testing.T) {
 	statement := ScopeStatement{
 		Checked:            []string{"certificates"},
@@ -313,5 +407,17 @@ func assertJSONKeys(t *testing.T, object map[string]json.RawMessage, want ...str
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("JSON keys = %v, want %v", got, want)
+	}
+}
+
+func assertJSONEmptyArray(t *testing.T, object map[string]json.RawMessage, field string) {
+	t.Helper()
+	raw, ok := object[field]
+	if !ok {
+		t.Errorf("JSON field %q is missing", field)
+		return
+	}
+	if string(raw) != "[]" {
+		t.Errorf("JSON field %q = %s, want []", field, raw)
 	}
 }
