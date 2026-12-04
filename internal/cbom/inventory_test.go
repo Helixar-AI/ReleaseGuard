@@ -1,0 +1,439 @@
+package cbom
+
+import (
+	"bytes"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/Helixar-AI/ReleaseGuard/internal/cbom/cbomtest"
+	"github.com/Helixar-AI/ReleaseGuard/internal/config"
+	"github.com/Helixar-AI/ReleaseGuard/internal/model"
+)
+
+func TestInventory_RSA2048CertAndP256Key(t *testing.T) {
+	root := t.TempDir()
+
+	rsaKey := cbomtest.GenRSA(t, 2048)
+	_, _, certificateDER := cbomtest.SelfSignedCert(t, rsaKey)
+	certificatePEM := encodePEMForInventoryTest("CERTIFI"+"CATE", certificateDER)
+	certificateArtifact := writeInventoryArtifact(t, root, "cert.pem", certificatePEM, "text/plain")
+
+	ecdsaKey := cbomtest.GenECDSA(t, elliptic.P256())
+	privateDER, err := x509.MarshalECPrivateKey(ecdsaKey)
+	if err != nil {
+		t.Fatalf("marshal generated key: %v", err)
+	}
+	privatePEM := encodePEMForInventoryTest("EC "+"PRIVATE KEY", privateDER)
+	privateArtifact := writeInventoryArtifact(t, root, "key.pem", privatePEM, "text/plain")
+
+	inventory := inventoryForTest(t, root, []model.Artifact{certificateArtifact, privateArtifact})
+	certificate := assetByKindAndName(t, inventory, model.CryptoAssetCertificate, "RSA-2048")
+	if certificate.Classification.Class != model.CryptoClassClassicalPriority || certificate.Classification.Rule == nil ||
+		certificate.Classification.Rule.ID != "RG-CRYPTO-021" || certificate.Classification.Severity != model.SeverityHigh ||
+		certificate.Classification.Usage != model.CryptoUsageKeyExchange || certificate.Algorithm == nil || certificate.Algorithm.KeyBits != 2048 {
+		t.Errorf("certificate classification or size was not retained")
+	}
+	key := assetByKindAndName(t, inventory, model.CryptoAssetPrivateKey, "P-256")
+	if key.Classification.Class != model.CryptoClassClassicalPriority || key.Classification.Rule == nil ||
+		key.Classification.Rule.ID != "RG-CRYPTO-020" || key.Classification.Severity != model.SeverityMedium ||
+		key.Classification.Usage != model.CryptoUsageUndetermined || key.Algorithm == nil || key.Algorithm.KeyBits != 256 {
+		t.Errorf("private-key classification or size was not retained")
+	}
+
+	encoded, err := json.Marshal(inventory)
+	if err != nil {
+		t.Fatalf("marshal inventory: %v", err)
+	}
+	if cbomtest.ScanForNeedles(string(encoded), cbomtest.LeakNeedles(privateDER)) {
+		t.Fatal("inventory contains a representation of generated private material")
+	}
+}
+
+func TestInventory_CABundle_OneAssetNoMemberAssets(t *testing.T) {
+	root := t.TempDir()
+	var bundle bytes.Buffer
+	for range 12 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", der))
+	}
+	artifact := writeInventoryArtifact(t, root, "roots.pem", bundle.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 1 || inventory.Assets[0].Kind != model.CryptoAssetCertificateBundle {
+		t.Fatalf("assets = %d, want one certificate bundle", len(inventory.Assets))
+	}
+	if inventory.Assets[0].Bundle == nil || inventory.Assets[0].Bundle.Count != 12 || inventory.Assets[0].Bundle.Unparsed != 0 {
+		t.Fatalf("bundle summary = %+v, want 12 parsed members", inventory.Assets[0].Bundle)
+	}
+	if len(inventory.Assets[0].Occurrences) != 1 || inventory.Assets[0].Occurrences[0].Path != "roots.pem" {
+		t.Fatal("bundle occurrence does not identify its file")
+	}
+}
+
+func TestInventory_CABundle_MixedMembers(t *testing.T) {
+	root := t.TempDir()
+	var bundle bytes.Buffer
+	for index := range 10 {
+		_, _, der := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		blockType := "CERTIFI" + "CATE"
+		if index == 0 {
+			blockType = "TRUSTED " + "CERTIFICATE"
+		}
+		bundle.Write(encodePEMForInventoryTest(blockType, der))
+	}
+	_, _, versionOneDER := cbomtest.V1RootCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", versionOneDER))
+	bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", []byte("unparseable certificate body")))
+
+	artifact := writeInventoryArtifact(t, root, "mixed.pem", bundle.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 1 || inventory.Assets[0].Kind != model.CryptoAssetCertificateBundle {
+		t.Fatalf("assets = %d, want one certificate bundle", len(inventory.Assets))
+	}
+	if inventory.Assets[0].Bundle == nil || inventory.Assets[0].Bundle.Count != 12 || inventory.Assets[0].Bundle.Unparsed != 1 {
+		t.Fatalf("bundle summary = %+v, want 12 members and one unparsed", inventory.Assets[0].Bundle)
+	}
+}
+
+func TestInventory_TwoBundlesDifferingInUnparseableMember_TwoAssets(t *testing.T) {
+	root := t.TempDir()
+	certificates := make([][]byte, 5)
+	for index := range certificates {
+		_, _, certificates[index] = cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+	}
+	left := append([][]byte(nil), certificates...)
+	left = append(left, []byte("unparseable member one"))
+	right := append([][]byte(nil), certificates...)
+	right = append(right, []byte("unparseable member two"))
+	leftArtifact := writeInventoryArtifact(t, root, "left.pem", encodeCertificateMembers(left), "text/plain")
+	rightArtifact := writeInventoryArtifact(t, root, "right.pem", encodeCertificateMembers(right), "text/plain")
+
+	inventory := inventoryForTest(t, root, []model.Artifact{leftArtifact, rightArtifact})
+	if len(inventory.Assets) != 2 {
+		t.Fatalf("assets = %d, want two separate bundles", len(inventory.Assets))
+	}
+	if inventory.Assets[0].Fingerprint.Value == inventory.Assets[1].Fingerprint.Value {
+		t.Fatal("bundles with different unparseable members have the same fingerprint")
+	}
+	if inventory.Assets[0].Ref == inventory.Assets[1].Ref {
+		t.Fatal("bundles with different unparseable members have the same reference")
+	}
+}
+
+func TestInventory_SameCertificateAsPEMAndDER_OneAssetTwoOccurrences(t *testing.T) {
+	root := t.TempDir()
+	_, _, der := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	pemArtifact := writeInventoryArtifact(t, root, "certificate.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", der), "text/plain")
+	derArtifact := writeInventoryArtifact(t, root, "certificate.der", der, "application/octet-stream")
+	inventory := inventoryForTest(t, root, []model.Artifact{pemArtifact, derArtifact})
+	certificate := assetByKind(t, inventory, model.CryptoAssetCertificate)
+	if len(certificate.Occurrences) != 2 {
+		t.Fatalf("certificate occurrences = %d, want 2", len(certificate.Occurrences))
+	}
+}
+
+func TestInventory_TextCRT_ParsedOnceByPEM(t *testing.T) {
+	root := t.TempDir()
+	_, _, der := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	artifact := writeInventoryArtifact(t, root, "certificate.crt", encodePEMForInventoryTest("CERTIFI"+"CATE", der), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	certificate := assetByKind(t, inventory, model.CryptoAssetCertificate)
+	if certificate.Certificate == nil || certificate.Certificate.Format != "pem" || len(certificate.Occurrences) != 1 || certificate.Occurrences[0].Line != 1 {
+		t.Fatal("text .crt was not represented as one PEM occurrence")
+	}
+}
+
+func TestInventory_BinaryCRT_ParsedByDER(t *testing.T) {
+	root := t.TempDir()
+	_, _, der := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	artifact := writeInventoryArtifact(t, root, "certificate.crt", der, "application/octet-stream")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	certificate := assetByKind(t, inventory, model.CryptoAssetCertificate)
+	if certificate.Certificate == nil || certificate.Certificate.Format != "der" {
+		t.Fatal("binary .crt was not represented as DER")
+	}
+}
+
+func TestInventory_ListedExtensionNotRecognised_Skipped(t *testing.T) {
+	root := t.TempDir()
+	artifact := writeInventoryArtifact(t, root, "unknown.key", []byte("not a supported encoding"), "application/octet-stream")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if !hasSkipped(inventory, "unknown.key", model.SkippedFileReasonNotRecognised) {
+		t.Fatal("unrecognised listed extension was not recorded as skipped")
+	}
+}
+
+func TestInventory_OversizeFileSkippedAndListed(t *testing.T) {
+	root := t.TempDir()
+	artifact := writeInventoryArtifact(t, root, "large.der", bytes.Repeat([]byte{0}, 1<<20+1), "application/octet-stream")
+	cfg := config.DefaultConfig()
+	cfg.CBOM.MaxFileSizeMB = 1
+	inventory, err := Inventory(root, []model.Artifact{artifact}, cfg, loadCatalogueForTest(t))
+	if err != nil {
+		t.Fatalf("Inventory() error = %v", err)
+	}
+	if !hasSkipped(inventory, "large.der", model.SkippedFileReasonOverSizeLimit) || len(inventory.Assets) != 0 {
+		t.Fatal("oversize file was not skipped without producing assets")
+	}
+}
+
+func TestInventory_BlockLimitRecordedInSkipped(t *testing.T) {
+	root := t.TempDir()
+	var content bytes.Buffer
+	for range maxPEMBlocks + 1 {
+		content.Write(encodePEMForInventoryTest("PGP PUBLIC KEY "+"BLOCK", []byte("public test data")))
+	}
+	artifact := writeInventoryArtifact(t, root, "many.pem", content.Bytes(), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if !hasSkipped(inventory, "many.pem", model.SkippedFileReasonBlockLimit) {
+		t.Fatal("PEM block limit was not recorded as skipped")
+	}
+}
+
+func TestInventory_PanicInParserRecordedAsSkipped(t *testing.T) {
+	root := t.TempDir()
+	artifact := writeInventoryArtifact(t, root, "panic.pem", []byte("parser input"), "text/plain")
+	previous := parseFile
+	parseFile = func([]byte, bool, string) parseResult { panic("parser failure") }
+	t.Cleanup(func() { parseFile = previous })
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if !hasSkipped(inventory, "panic.pem", model.SkippedFileReasonParserPanic) {
+		t.Fatal("parser panic was not isolated and recorded")
+	}
+}
+
+func TestInventory_PKCS12RecordedUnclassified(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"keys.p12", "keys.pfx", "keys.jks"} {
+		t.Run(path, func(t *testing.T) {
+			artifact := model.Artifact{Path: path, Size: 1 << 30, MIME: "application/octet-stream", Kind: "file"}
+			inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+			if len(inventory.Assets) != 1 {
+				t.Fatalf("assets = %d, want one container asset", len(inventory.Assets))
+			}
+			asset := inventory.Assets[0]
+			if asset.Classification.Class != model.CryptoClassUnclassified || asset.Classification.Rule == nil ||
+				asset.Classification.Rule.ID != "RG-CRYPTO-090" || asset.Fingerprint.Scheme != model.FingerprintSchemeNone ||
+				asset.Fingerprint.Reason != model.CryptoNoteContainerNotRead || asset.Classification.Usage != model.CryptoUsageUndetermined {
+				t.Fatal("container was not recorded as unclassified without a content fingerprint")
+			}
+		})
+	}
+}
+
+func TestInventory_UnparsedGenericKeyFormats(t *testing.T) {
+	root := t.TempDir()
+	content := append(
+		encodePEMForInventoryTest("PRIVATE "+"KEY", []byte("not a private-key structure")),
+		encodePEMForInventoryTest("PUBLIC "+"KEY", []byte("not a public-key structure"))...,
+	)
+	artifact := writeInventoryArtifact(t, root, "generic.pem", content, "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	private := assetByKind(t, inventory, model.CryptoAssetPrivateKey)
+	public := assetByKind(t, inventory, model.CryptoAssetPublicKey)
+	if private.Key == nil || private.Key.Format != "PKCS#8" || public.Key == nil || public.Key.Format != "PKIX" {
+		t.Fatal("unparsed generic key blocks did not expose their standard formats")
+	}
+	if private.Classification.Class != model.CryptoClassUnclassified || public.Classification.Class != model.CryptoClassUnclassified {
+		t.Fatal("unparsed generic key blocks were not classified as unclassified")
+	}
+}
+
+func TestInventory_LegacyFormatUnclassified(t *testing.T) {
+	root := t.TempDir()
+	artifact := writeInventoryArtifact(t, root, "legacy.pem", encodePEMForInventoryTest(
+		"RSA "+"PRIVATE KEY", []byte("generated encrypted key test data"), map[string]string{"Proc-Type": "4,ENCRYPTED"},
+	), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	asset := assetByKind(t, inventory, model.CryptoAssetPrivateKey)
+	if asset.Algorithm != nil || asset.Fingerprint.Value != "" || asset.Fingerprint.Reason != model.CryptoNoteEncrypted ||
+		asset.Classification.Class != model.CryptoClassUnclassified ||
+		asset.Classification.Rule == nil || asset.Classification.Rule.ID != "RG-CRYPTO-090" {
+		t.Fatal("unparsed legacy key was assigned an algorithm descriptor")
+	}
+}
+
+func TestInventory_EmptyKindIgnored(t *testing.T) {
+	root := t.TempDir()
+	artifact := writeInventoryArtifact(t, root, "empty.pem", []byte("parser seam input"), "text/plain")
+	previous := parseFile
+	parseFile = func([]byte, bool, string) parseResult {
+		return parseResult{objects: []Parsed{{Family: AlgorithmFamilyRSA, Bits: 2048}}, recognized: true}
+	}
+	t.Cleanup(func() { parseFile = previous })
+	inventory := inventoryForTest(t, root, []model.Artifact{artifact})
+	if len(inventory.Assets) != 0 {
+		t.Fatal("parser result without an asset kind reached classification")
+	}
+}
+
+func TestInventory_TwoUnfingerprintedFiles_TwoAssetsTwoRefs(t *testing.T) {
+	root := t.TempDir()
+	artifacts := []model.Artifact{
+		writeInventoryArtifact(t, root, "one.p12", []byte("container one"), "application/octet-stream"),
+		writeInventoryArtifact(t, root, "two.pfx", []byte("container two"), "application/octet-stream"),
+		writeInventoryArtifact(t, root, "one.key", append(
+			encodePEMForInventoryTest("UNSUPPORTED "+"TEST BLOCK", []byte("unused test block")),
+			encodePEMForInventoryTest("OPEN"+"SSH PRIVATE KEY", []byte("private test one"))...), "text/plain"),
+		writeInventoryArtifact(t, root, "two.key", encodePEMForInventoryTest("OPEN"+"SSH PRIVATE KEY", []byte("private test two")), "text/plain"),
+	}
+	inventory := inventoryForTest(t, root, artifacts)
+	if len(inventory.Assets) != 4 {
+		t.Fatalf("assets = %d, want four unfingerprinted occurrences", len(inventory.Assets))
+	}
+	refs := make(map[string]bool)
+	for _, asset := range inventory.Assets {
+		if asset.Ref == "" || refs[asset.Ref] {
+			t.Fatal("unfingerprinted occurrences do not have distinct references")
+		}
+		if asset.Fingerprint.Value != "" || asset.Fingerprint.Scheme != model.FingerprintSchemeNone {
+			t.Fatal("an unfingerprinted occurrence received a content fingerprint")
+		}
+		refs[asset.Ref] = true
+		if asset.Key != nil && asset.Key.Type == "OpenSSH" && len(asset.Occurrences) == 1 && asset.Occurrences[0].Path == "one.key" && !strings.HasSuffix(asset.Ref, "#2") {
+			t.Fatal("unfingerprinted reference does not use its PEM block index")
+		}
+		if asset.Kind == model.CryptoAssetPrivateKey && asset.Classification.Usage != model.CryptoUsageUndetermined &&
+			asset.Classification.Usage != model.CryptoUsageSignature && asset.Classification.Usage != model.CryptoUsageKeyExchange {
+			t.Fatal("private-key asset has an invalid usage")
+		}
+	}
+}
+
+func TestInventory_TwoCertsSameKey_OnePublicKeyComponent(t *testing.T) {
+	root := t.TempDir()
+	key := cbomtest.GenECDSA(t, elliptic.P256())
+	_, _, first := cbomtest.SelfSignedCert(t, key)
+	_, _, second := cbomtest.SelfSignedCert(t, key)
+	firstArtifact := writeInventoryArtifact(t, root, "first.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", first), "text/plain")
+	secondArtifact := writeInventoryArtifact(t, root, "second.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", second), "text/plain")
+	inventory := inventoryForTest(t, root, []model.Artifact{firstArtifact, secondArtifact})
+	certificateCount := 0
+	publicKeyCount := 0
+	for _, asset := range inventory.Assets {
+		switch asset.Kind {
+		case model.CryptoAssetCertificate:
+			certificateCount++
+		case model.CryptoAssetPublicKey:
+			publicKeyCount++
+		}
+	}
+	if certificateCount != 2 || publicKeyCount != 1 {
+		t.Fatalf("certificate assets = %d, derived public-key components = %d; want 2 and 1", certificateCount, publicKeyCount)
+	}
+}
+
+func TestInventory_ShuffledArtifactOrder_SameResult(t *testing.T) {
+	root := t.TempDir()
+	_, _, certificateDER := cbomtest.SelfSignedCert(t, cbomtest.GenECDSA(t, elliptic.P256()))
+	artifacts := []model.Artifact{
+		writeInventoryArtifact(t, root, "a.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", certificateDER), "text/plain"),
+		writeInventoryArtifact(t, root, "b.der", certificateDER, "application/octet-stream"),
+		writeInventoryArtifact(t, root, "notes.txt", []byte("no crypto objects"), "text/plain"),
+	}
+	left := inventoryForTest(t, root, artifacts)
+	shuffled := []model.Artifact{artifacts[2], artifacts[0], artifacts[1]}
+	right := inventoryForTest(t, root, shuffled)
+	leftJSON, err := json.Marshal(left)
+	if err != nil {
+		t.Fatalf("marshal first inventory: %v", err)
+	}
+	rightJSON, err := json.Marshal(right)
+	if err != nil {
+		t.Fatalf("marshal second inventory: %v", err)
+	}
+	if !bytes.Equal(leftJSON, rightJSON) {
+		t.Fatal("inventory changed when artifact order changed")
+	}
+}
+
+func TestInventory_ScopeStatementFilled(t *testing.T) {
+	inventory := inventoryForTest(t, t.TempDir(), nil)
+	if inventory.Scope.CatalogueVersion == "" || inventory.Scope.TransitionSource == "" || inventory.Scope.Backend.Version != runtime.Version() {
+		t.Fatal("scope statement is missing catalogue or backend data")
+	}
+	if inventory.Scope.Text() == "" || !strings.Contains(inventory.Scope.Text(), "does not prove") {
+		t.Fatal("scope statement does not render its public limits")
+	}
+}
+
+func inventoryForTest(t *testing.T, root string, artifacts []model.Artifact) *model.CryptoInventory {
+	t.Helper()
+	inventory, err := Inventory(root, artifacts, config.DefaultConfig(), loadCatalogueForTest(t))
+	if err != nil {
+		t.Fatalf("Inventory() error = %v", err)
+	}
+	return inventory
+}
+
+func writeInventoryArtifact(t *testing.T, root, relPath string, content []byte, mime string) model.Artifact {
+	t.Helper()
+	absolute := filepath.Join(root, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
+		t.Fatalf("create artifact directory: %v", err)
+	}
+	if err := os.WriteFile(absolute, content, 0o600); err != nil {
+		t.Fatalf("write generated artifact: %v", err)
+	}
+	digest := sha256.Sum256(content)
+	return model.Artifact{
+		Path: relPath, SHA256: hex.EncodeToString(digest[:]), Size: int64(len(content)),
+		MIME: mime, Kind: "file",
+	}
+}
+
+func encodePEMForInventoryTest(blockType string, body []byte, headers ...map[string]string) []byte {
+	block := &pem.Block{Type: blockType, Bytes: body}
+	if len(headers) > 0 {
+		block.Headers = headers[0]
+	}
+	return pem.EncodeToMemory(block)
+}
+
+func encodeCertificateMembers(members [][]byte) []byte {
+	var content bytes.Buffer
+	for _, member := range members {
+		content.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", member))
+	}
+	return content.Bytes()
+}
+
+func assetByKind(t *testing.T, inventory *model.CryptoInventory, kind model.CryptoAssetKind) *model.CryptoAsset {
+	t.Helper()
+	for index := range inventory.Assets {
+		if inventory.Assets[index].Kind == kind {
+			return &inventory.Assets[index]
+		}
+	}
+	t.Fatalf("no asset of kind %q", kind)
+	return nil
+}
+
+func assetByKindAndName(t *testing.T, inventory *model.CryptoInventory, kind model.CryptoAssetKind, name string) *model.CryptoAsset {
+	t.Helper()
+	for index := range inventory.Assets {
+		asset := &inventory.Assets[index]
+		if asset.Kind == kind && asset.Name == name {
+			return asset
+		}
+	}
+	t.Fatalf("no %q asset named %q", kind, name)
+	return nil
+}
+
+func hasSkipped(inventory *model.CryptoInventory, path string, reason model.SkippedFileReason) bool {
+	for _, skipped := range inventory.Skipped {
+		if skipped.Path == path && skipped.Reason == reason {
+			return true
+		}
+	}
+	return false
+}
