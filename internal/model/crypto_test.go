@@ -41,6 +41,22 @@ func TestCryptoTypes_WalkerFlagsUnsupportedFieldKinds(t *testing.T) {
 				Bytes []uint8
 			}{}),
 		},
+		{
+			name: "byte array behind slice",
+			typ: reflect.TypeOf(struct {
+				A []struct {
+					Seed [32]byte
+				}
+			}{}),
+		},
+		{
+			name: "map behind pointer",
+			typ: reflect.TypeOf(struct {
+				P *struct {
+					M map[string]string
+				}
+			}{}),
+		},
 	}
 
 	for _, test := range tests {
@@ -52,41 +68,72 @@ func TestCryptoTypes_WalkerFlagsUnsupportedFieldKinds(t *testing.T) {
 	}
 }
 
+func TestCryptoTypes_ForbiddenFieldReportsPath(t *testing.T) {
+	typ := reflect.TypeOf(struct {
+		Assets []struct {
+			Key *struct {
+				Seed [32]byte
+			}
+		}
+	}{})
+
+	got := forbiddenModelFieldPath(typ, "CryptoInventory", make(map[reflect.Type]bool))
+	const want = "CryptoInventory.Assets[].Key.Seed"
+	if got != want {
+		t.Fatalf("forbidden field path = %q, want %q", got, want)
+	}
+}
+
 func assertNoByteSlice(t *testing.T, typ reflect.Type, seen map[reflect.Type]bool) {
 	t.Helper()
-	if containsForbiddenModelField(typ, seen) {
-		t.Errorf("%s contains a byte slice or unsupported field kind", typ)
+	path := typ.Name()
+	if path == "" {
+		path = typ.String()
+	}
+	if fieldPath := forbiddenModelFieldPath(typ, path, seen); fieldPath != "" {
+		t.Errorf("%s contains a byte slice or unsupported field kind at %s", typ, fieldPath)
 	}
 }
 
 func containsForbiddenModelField(typ reflect.Type, seen map[reflect.Type]bool) bool {
+	return forbiddenModelFieldPath(typ, typ.Name(), seen) != ""
+}
+
+func forbiddenModelFieldPath(typ reflect.Type, path string, seen map[reflect.Type]bool) string {
 	if seen[typ] {
-		return false
+		return ""
 	}
 	seen[typ] = true
 
 	switch typ.Kind() {
 	case reflect.Slice:
 		if typ.Elem().Kind() == reflect.Uint8 {
-			return true
+			return path
 		}
+		return forbiddenModelFieldPath(typ.Elem(), path+"[]", seen)
 	case reflect.Array:
 		if typ.Elem().Kind() == reflect.Uint8 {
-			return true
+			return path
 		}
-		return containsForbiddenModelField(typ.Elem(), seen)
+		return forbiddenModelFieldPath(typ.Elem(), path+"[]", seen)
 	case reflect.Ptr:
-		return containsForbiddenModelField(typ.Elem(), seen)
+		return forbiddenModelFieldPath(typ.Elem(), path, seen)
 	case reflect.Map, reflect.Interface:
-		return true
+		return path
 	case reflect.Struct:
 		for i := 0; i < typ.NumField(); i++ {
-			if containsForbiddenModelField(typ.Field(i).Type, seen) {
-				return true
+			field := typ.Field(i)
+			fieldPath := path
+			if fieldPath != "" {
+				fieldPath += "."
+			}
+			fieldPath += field.Name
+			if forbiddenPath := forbiddenModelFieldPath(field.Type, fieldPath, seen); forbiddenPath != "" {
+				return forbiddenPath
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 func TestCryptoInventory_JSONTags(t *testing.T) {
