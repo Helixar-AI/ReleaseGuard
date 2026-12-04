@@ -1,0 +1,19 @@
+{
+  "signing": [
+    {
+      "mode": "keyless",
+      "produces_signature": true,
+      "schemes": [
+        {
+          "algorithm": "ecdsa-sha2-256-nistp256",
+          "hash": "SHA-256",
+          "source": "https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md https://docs.sigstore.dev/about/faq/",
+          "confirmed_on": "2026-12-04"
+        }
+      ],
+      "note_template": "Keyless signing defaults to {algorithm} using {hash}.",
+      "source": "https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md https://docs.sigstore.dev/about/faq/",
+      "confirmed_on": "2026-12-04"
+    }
+  ]
+}

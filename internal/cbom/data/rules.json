@@ -1,0 +1,212 @@
+{
+  "version": "1.0.0",
+  "rules": [
+    {
+      "id": "CRYPTO-001",
+      "version": 1,
+      "class": "post-quantum",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "library",
+        "signing-scheme",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "info",
+      "title": "Post-quantum algorithm",
+      "source": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-002",
+      "version": 1,
+      "class": "hybrid",
+      "applies_to": [
+        "certificate",
+        "public-key",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "info",
+      "title": "Hybrid algorithm",
+      "source": "https://www.rfc-editor.org/rfc/rfc10073.txt https://www.iana.org/assignments/tls-parameters/tls-parameters-8.csv",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-003",
+      "version": 1,
+      "class": "classical-interim",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "medium",
+      "title": "Classical algorithm with 112 to 127 bits of strength",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-004",
+      "version": 1,
+      "class": "classical-priority",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "high",
+      "title": "Classical algorithm with at least 128 bits of strength",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-005",
+      "version": 1,
+      "class": "deprecated",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "library",
+        "signing-scheme",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "high",
+      "title": "Deprecated cryptographic algorithm",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-006",
+      "version": 1,
+      "class": "unclassified",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "library",
+        "signing-scheme",
+        "protocol"
+      ],
+      "usage": "undetermined",
+      "severity_key": "info",
+      "title": "Algorithm classification unavailable",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "CRYPTO-007",
+      "version": 1,
+      "class": "none",
+      "applies_to": [
+        "certificate",
+        "private-key",
+        "public-key",
+        "parameters",
+        "library",
+        "signing-scheme",
+        "protocol"
+      ],
+      "usage": "not-applicable",
+      "severity_key": "info",
+      "title": "No cryptographic algorithm",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    }
+  ],
+  "notes": [
+    {
+      "code": "usage-undetermined",
+      "text": "The asset's purpose could not be determined from the available data.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "size-unknown",
+      "text": "The key size was not available to the parser.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "signer-key-size-unknown",
+      "text": "The signer key size was not available; the signature is rated by its hash.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "encrypted",
+      "text": "The private key is encrypted and its algorithm could not be determined.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "not-parsed",
+      "text": "The container is recorded without parsing its contents.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "self-signed-signature-not-rated",
+      "text": "A self-signed certificate signature is not rated as a trusted signature.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "code": "detection-not-implemented",
+      "text": "The catalogue includes this algorithm, but the current parser does not identify it.",
+      "source": "inventory catalogue policy",
+      "confirmed_on": "2026-12-04"
+    }
+  ],
+  "bundle": {
+    "min_certificates": 10,
+    "min_ca_fraction": 0.8,
+    "source": "inventory bundle policy",
+    "confirmed_on": "2026-12-04"
+  },
+  "scope": {
+    "checked": [
+      "X.509 certificates, private and public keys and Diffie-Hellman parameters in PEM form inside text files, including PEM text stored with escaped line breaks inside JSON strings",
+      "certificates and keys in DER form in files with the extensions .der, .cer, .crt, .key, .p8 and .pk8",
+      "packages in dependency lockfiles at the scan root that match the crypto library catalogue",
+      "Go build information in Go binaries"
+    ],
+    "recorded_not_parsed": [
+      "encrypted private keys",
+      "OpenSSH private key containers",
+      "OpenPGP blocks",
+      "PKCS#12 and Java keystore files"
+    ],
+    "not_checked": [
+      "the contents of archives",
+      "TLS and other protocol configuration",
+      "JSON Web Tokens",
+      "cryptography compiled into binaries other than Go build information",
+      "algorithms negotiated at run time",
+      "source code",
+      "files over the configured size limit and files in excluded paths"
+    ],
+    "limits": [
+      "Lockfiles are often absent from a build output directory, in which case no library entries are listed. A go.sum file lists every module version in the module graph, including versions that were not built; Go build information is used in its place when a Go binary is present."
+    ],
+    "does_not_prove": [
+      "This inventory does not prove that a listed algorithm is used, that an unlisted algorithm is absent, or that any key or certificate is valid or trusted. A library entry states what the library version implements, not what the release calls."
+    ],
+    "transition_sentence": "Classical public-key algorithms listed here are quantum-vulnerable and published guidance sets transition dates (source and status: {transition_source}).",
+    "source": "inventory scope declaration",
+    "confirmed_on": "2026-12-04"
+  }
+}
