@@ -32,7 +32,7 @@ type CheckOutcome struct {
 func Check(opts CheckOptions) (CheckOutcome, error) {
 	now, err := runTime()
 	if err != nil {
-		return CheckOutcome{}, err
+		return CheckOutcome{}, fmt.Errorf("reading source date epoch: %w", err)
 	}
 
 	path, format, out, configPath := opts.Path, opts.Format, opts.Out, opts.ConfigPath
