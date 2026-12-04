@@ -17,10 +17,17 @@ func Findings(inventory *model.CryptoInventory) []model.Finding {
 
 	for _, asset := range inventory.Assets {
 		if !findingAssetKind(asset.Kind) ||
-			asset.Classification.Severity == "pass" ||
-			asset.Classification.Rule == nil ||
 			len(asset.Occurrences) == 0 {
 			continue
+		}
+		if asset.Classification.Severity == severityPass {
+			continue
+		}
+		if asset.Classification.Rule == nil {
+			panic("crypto finding classification requires a rule")
+		}
+		if asset.Classification.Severity == "" {
+			panic("crypto finding classification requires a severity")
 		}
 
 		rule := asset.Classification.Rule
@@ -49,6 +56,7 @@ func Findings(inventory *model.CryptoInventory) []model.Finding {
 }
 
 func findingAssetKind(kind model.CryptoAssetKind) bool {
+	// This deliberate allowlist mirrors the inventory kinds that produce findings.
 	switch kind {
 	case model.CryptoAssetCertificate,
 		model.CryptoAssetPrivateKey,
@@ -62,10 +70,10 @@ func findingAssetKind(kind model.CryptoAssetKind) bool {
 }
 
 func findingEvidence(asset model.CryptoAsset) string {
-	if asset.Fingerprint.Scheme != "" && asset.Fingerprint.Scheme != model.FingerprintSchemeNone && asset.Fingerprint.Value != "" {
-		return string(asset.Fingerprint.Scheme) + ":" + asset.Fingerprint.Value
+	if asset.Fingerprint.Scheme == "" || asset.Fingerprint.Scheme == model.FingerprintSchemeNone || asset.Fingerprint.Value == "" {
+		return ""
 	}
-	return asset.Ref
+	return string(asset.Fingerprint.Scheme) + ":" + asset.Fingerprint.Value
 }
 
 func findingMessage(asset model.CryptoAsset) string {
@@ -84,9 +92,13 @@ func findingMessage(asset model.CryptoAsset) string {
 		algorithm = asset.Algorithm.Name
 	}
 	message := fmt.Sprintf("%s %s: %s", asset.Kind, algorithm, asset.Classification.Class)
-	switch asset.Classification.Usage {
+	usage := asset.Classification.Usage
+	if usage == "" {
+		usage = model.CryptoUsageUndetermined
+	}
+	switch usage {
 	case model.CryptoUsageSignature, model.CryptoUsageKeyExchange, model.CryptoUsageUndetermined:
-		message += " (" + string(asset.Classification.Usage) + ")"
+		message += " (" + string(usage) + ")"
 	}
 	message += fmt.Sprintf(", %s@%d", rule.ID, rule.Version)
 

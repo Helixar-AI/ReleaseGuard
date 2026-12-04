@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"math/big"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/Helixar-AI/ReleaseGuard/internal/cbom/cbomtest"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
+	"github.com/Helixar-AI/ReleaseGuard/internal/report"
 )
 
 func TestFindings_OnlyCertificatesKeysParametersBundles(t *testing.T) {
@@ -109,8 +113,98 @@ func TestFindings_EvidenceIsFingerprintString(t *testing.T) {
 	if byPath["cert.pem"].Evidence != "sha256-cert:abcd1234" {
 		t.Errorf("fingerprinted evidence = %q, want sha256-cert:abcd1234", byPath["cert.pem"].Evidence)
 	}
-	if byPath["encrypted.pem"].Evidence != unfingerprinted.Ref {
-		t.Errorf("unfingerprinted evidence = %q, want occurrence reference %q", byPath["encrypted.pem"].Evidence, unfingerprinted.Ref)
+	if byPath["encrypted.pem"].Evidence != "" {
+		t.Errorf("unfingerprinted evidence = %q, want empty evidence", byPath["encrypted.pem"].Evidence)
+	}
+}
+
+func TestFindings_EmptyEvidenceOmitsSARIFCryptoFingerprint(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetPrivateKey, "encrypted.p12", 1, "RG-CRYPTO-090", 1, model.SeverityHigh, "", model.Fingerprint{Scheme: model.FingerprintSchemeNone})
+	findings := Findings(&model.CryptoInventory{Assets: []model.CryptoAsset{asset}})
+	if len(findings) != 1 {
+		t.Fatalf("findings = %+v, want one finding", findings)
+	}
+
+	outputPath := filepath.Join(t.TempDir(), "result.sarif")
+	if err := report.NewReporter("sarif", outputPath).Write(&model.ScanResult{Findings: findings}); err != nil {
+		t.Fatalf("write SARIF: %v", err)
+	}
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("read SARIF: %v", err)
+	}
+	var document struct {
+		Runs []struct {
+			Results []struct {
+				PartialFingerprints map[string]string `json:"partialFingerprints"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("decode SARIF: %v", err)
+	}
+	if len(document.Runs) != 1 || len(document.Runs[0].Results) != 1 {
+		t.Fatalf("SARIF results = %#v, want one result", document.Runs)
+	}
+	if _, ok := document.Runs[0].Results[0].PartialFingerprints["releaseguardCryptoFingerprint/v1"]; ok {
+		t.Error("SARIF contains a crypto fingerprint for a finding without fingerprint evidence")
+	}
+}
+
+func TestFindings_PanicsWhenRuleIsMissing(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetCertificate, "input-marker.pem", 1, "RG-CRYPTO-021", 1, model.SeverityHigh, "RSA-2048", model.Fingerprint{Scheme: model.FingerprintSchemeSHA256Cert, Value: "digest"})
+	asset.Classification.Rule = nil
+	asset.Occurrences = nil
+	if got := Findings(&model.CryptoInventory{Assets: []model.CryptoAsset{asset}}); len(got) != 0 {
+		t.Fatalf("Findings() without occurrences = %v, want no findings", got)
+	}
+	asset.Occurrences = []model.Occurrence{{Path: "input-marker.pem", Line: 1}}
+
+	assertFindingsPanic(t, &model.CryptoInventory{Assets: []model.CryptoAsset{asset}}, "crypto finding classification requires a rule")
+}
+
+func TestFindings_PanicsWhenSeverityIsMissing(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetPrivateKey, "input-marker.pem", 1, "RG-CRYPTO-020", 1, "", "P-256", model.Fingerprint{Scheme: model.FingerprintSchemeSHA256SPKI, Value: "digest"})
+
+	assertFindingsPanic(t, &model.CryptoInventory{Assets: []model.CryptoAsset{asset}}, "crypto finding classification requires a severity")
+}
+
+func TestFindings_NilInventoryReturnsNone(t *testing.T) {
+	if got := Findings(nil); len(got) != 0 {
+		t.Fatalf("Findings(nil) = %v, want no findings", got)
+	}
+}
+
+func TestFindings_MessageRendersBothTransitionYears(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetCertificate, "dated.pem", 1, "RG-CRYPTO-021", 1, model.SeverityHigh, "RSA-2048", model.Fingerprint{Scheme: model.FingerprintSchemeSHA256Cert, Value: "digest"})
+	asset.Classification.Transition = &model.TransitionDates{DeprecatedAfter: 2030, DisallowedAfter: 2035}
+
+	got := Findings(&model.CryptoInventory{Assets: []model.CryptoAsset{asset}})
+	want := "certificate RSA-2048: classical-priority (key-exchange), RG-CRYPTO-021@1, deprecated after 2030, disallowed after 2035"
+	if len(got) != 1 || got[0].Message != want {
+		t.Fatalf("dated message = %+v, want %q", got, want)
+	}
+}
+
+func TestFindings_MessageRendersOnlyDisallowedYear(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetCertificate, "dated.pem", 1, "RG-CRYPTO-021", 1, model.SeverityHigh, "RSA-2048", model.Fingerprint{Scheme: model.FingerprintSchemeSHA256Cert, Value: "digest"})
+	asset.Classification.Transition = &model.TransitionDates{DisallowedAfter: 2035}
+
+	got := Findings(&model.CryptoInventory{Assets: []model.CryptoAsset{asset}})
+	want := "certificate RSA-2048: classical-priority (key-exchange), RG-CRYPTO-021@1, disallowed after 2035"
+	if len(got) != 1 || got[0].Message != want {
+		t.Fatalf("dated message = %+v, want %q", got, want)
+	}
+}
+
+func TestFindings_EmptyUsageRendersUndetermined(t *testing.T) {
+	asset := findingsTestAsset(model.CryptoAssetCertificate, "unknown-use.pem", 1, "RG-CRYPTO-020", 1, model.SeverityMedium, "RSA-2048", model.Fingerprint{Scheme: model.FingerprintSchemeSHA256Cert, Value: "digest"})
+	asset.Classification.Usage = ""
+
+	got := Findings(&model.CryptoInventory{Assets: []model.CryptoAsset{asset}})
+	want := "certificate RSA-2048: classical-priority (undetermined), RG-CRYPTO-020@1"
+	if len(got) != 1 || got[0].Message != want {
+		t.Fatalf("empty-usage message = %+v, want %q", got, want)
 	}
 }
 
@@ -298,4 +392,16 @@ func gotByPath(t *testing.T, findings []model.Finding, path string) model.Findin
 	}
 	t.Fatalf("no finding for %q", path)
 	return model.Finding{}
+}
+
+func assertFindingsPanic(t *testing.T, inventory *model.CryptoInventory, want string) {
+	t.Helper()
+	defer func() {
+		got := recover()
+		message, ok := got.(string)
+		if !ok || message != want {
+			t.Fatalf("panic = %#v, want fixed message %q", got, want)
+		}
+	}()
+	Findings(inventory)
 }
