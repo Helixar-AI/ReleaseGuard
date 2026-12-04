@@ -1,0 +1,72 @@
+package cdxtest
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+const bomSchemaURL = "http://cyclonedx.org/schema/bom-1.6.schema.json"
+
+//go:embed schema/bom-1.6.schema.json schema/spdx.schema.json schema/jsf-0.82.schema.json
+var schemas embed.FS
+
+type schemaID struct {
+	ID string `json:"$id"`
+}
+
+type offlineSchemaLoader struct{}
+
+func (offlineSchemaLoader) Load(url string) (any, error) {
+	return nil, fmt.Errorf("schema resource %q is not embedded", url)
+}
+
+// Validate checks a CycloneDX document against the embedded 1.6 schema.
+func Validate(t testing.TB, doc []byte) error {
+	t.Helper()
+
+	compiler := jsonschema.NewCompiler()
+	compiler.AssertFormat()
+	compiler.UseLoader(offlineSchemaLoader{})
+
+	for _, name := range []string{
+		"schema/bom-1.6.schema.json",
+		"schema/spdx.schema.json",
+		"schema/jsf-0.82.schema.json",
+	} {
+		data, err := schemas.ReadFile(name)
+		if err != nil {
+			return fmt.Errorf("read embedded schema %q: %w", name, err)
+		}
+		var id schemaID
+		if err := json.Unmarshal(data, &id); err != nil {
+			return fmt.Errorf("decode embedded schema %q: %w", name, err)
+		}
+		if id.ID == "" {
+			return fmt.Errorf("embedded schema %q has no $id", name)
+		}
+		var schema any
+		if err := json.Unmarshal(data, &schema); err != nil {
+			return fmt.Errorf("decode embedded schema %q: %w", name, err)
+		}
+		if err := compiler.AddResource(id.ID, schema); err != nil {
+			return fmt.Errorf("register embedded schema %q: %w", id.ID, err)
+		}
+	}
+
+	compiled, err := compiler.Compile(bomSchemaURL)
+	if err != nil {
+		return fmt.Errorf("compile CycloneDX schema: %w", err)
+	}
+	var value any
+	if err := json.Unmarshal(doc, &value); err != nil {
+		return fmt.Errorf("decode document: %w", err)
+	}
+	if err := compiled.Validate(value); err != nil {
+		return fmt.Errorf("validate document: %w", err)
+	}
+	return nil
+}
