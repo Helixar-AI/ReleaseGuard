@@ -29,6 +29,7 @@ const fixedPEMEvidence = "[redacted: PEM block content]"
 type cbomLeakFixture struct {
 	root                 string
 	needles              [][]byte
+	redactionNeedles     [][]byte
 	matcher              needleMatcher
 	keyPaths             map[string]struct{}
 	markerEvidenceByPath map[string]string
@@ -322,11 +323,12 @@ func makeCBOMLeakFixture(t *testing.T) cbomLeakFixture {
 	for _, encoded := range privatePEMBlocks {
 		for _, line := range pemBodyLines(t, encoded) {
 			fixture.needles = appendNeedle(fixture.needles, []byte(line))
-			fixture.needles = appendNeedle(fixture.needles, []byte(redactFixtureEvidence(line)))
+			fixture.redactionNeedles = appendNeedle(fixture.redactionNeedles, []byte(redactFixtureEvidence(line)))
 		}
 	}
 	fixture.needles = dedupeNeedles(fixture.needles)
-	fixture.matcher = newNeedleMatcher(fixture.needles)
+	fixture.redactionNeedles = dedupeNeedles(fixture.redactionNeedles)
+	fixture.matcher = newNeedleMatcher(fixture.needles, fixture.redactionNeedles)
 	setFixtureFileTimes(t, root, time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))
 	return fixture
 }
@@ -503,8 +505,8 @@ func setFixtureFileTimes(t *testing.T, root string, modified time.Time) {
 }
 
 type needleMatcher struct {
-	windows map[[16]byte]int
-	exact   []indexedNeedle
+	windows    map[[16]byte]int
+	redactions []indexedNeedle
 }
 
 type indexedNeedle struct {
@@ -512,25 +514,29 @@ type indexedNeedle struct {
 	index int
 }
 
-func newNeedleMatcher(needles [][]byte) needleMatcher {
+func newNeedleMatcher(needles, redactions [][]byte) needleMatcher {
 	matcher := needleMatcher{windows: make(map[[16]byte]int)}
 	for index, needle := range needles {
-		if len(needle) != 16 {
-			matcher.exact = append(matcher.exact, indexedNeedle{value: needle, index: index})
+		if len(needle) < 16 {
 			continue
 		}
-		var window [16]byte
-		copy(window[:], needle)
-		if _, exists := matcher.windows[window]; !exists {
-			matcher.windows[window] = index
+		for offset := 0; offset+16 <= len(needle); offset++ {
+			var window [16]byte
+			copy(window[:], needle[offset:offset+16])
+			if _, exists := matcher.windows[window]; !exists {
+				matcher.windows[window] = index
+			}
 		}
+	}
+	for index, needle := range redactions {
+		matcher.redactions = append(matcher.redactions, indexedNeedle{value: needle, index: len(needles) + index})
 	}
 	return matcher
 }
 
 func (matcher needleMatcher) find(rendered string) (int, bool) {
 	data := []byte(rendered)
-	for _, needle := range matcher.exact {
+	for _, needle := range matcher.redactions {
 		if bytes.Contains(data, needle.value) {
 			return needle.index, true
 		}

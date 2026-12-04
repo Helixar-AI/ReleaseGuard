@@ -47,6 +47,15 @@ func TestIssueBody_NoKeyBytesAndNoCryptoFindings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build crypto inventory: %v", err)
 	}
+	t.Run("cbom_asset_names_have_no_key_material", func(t *testing.T) {
+		for _, asset := range inventory.Assets {
+			label := "CBOM asset name"
+			if len(asset.Occurrences) > 0 {
+				label = asset.Occurrences[0].Path + " CBOM asset name"
+			}
+			assertIssueTextHasNoNeedles(t, label, asset.Name, fixture.matcher)
+		}
+	})
 	cryptoFindings := cbom.Findings(inventory)
 	if len(cryptoFindings) == 0 {
 		t.Fatal("fixture produced no crypto findings")
@@ -114,6 +123,7 @@ func TestIssueBody_NoKeyBytesAndNoCryptoFindings(t *testing.T) {
 type issueLeakFixture struct {
 	root                 string
 	needles              [][]byte
+	redactionNeedles     [][]byte
 	matcher              issueNeedleMatcher
 	markerEvidenceByPath map[string]string
 	assetMarker          string
@@ -237,11 +247,12 @@ func makeIssueLeakFixture(t *testing.T) issueLeakFixture {
 	for _, encoded := range privatePEMBlocks {
 		for _, line := range issueLeakPEMBodyLines(t, encoded) {
 			fixture.needles = appendIssueNeedle(fixture.needles, []byte(line))
-			fixture.needles = appendIssueNeedle(fixture.needles, []byte(issueRedact(line)))
+			fixture.redactionNeedles = appendIssueNeedle(fixture.redactionNeedles, []byte(issueRedact(line)))
 		}
 	}
 	fixture.needles = dedupeIssueNeedles(fixture.needles)
-	fixture.matcher = newIssueNeedleMatcher(fixture.needles)
+	fixture.redactionNeedles = dedupeIssueNeedles(fixture.redactionNeedles)
+	fixture.matcher = newIssueNeedleMatcher(fixture.needles, fixture.redactionNeedles)
 	setIssueFixtureTimes(t, root, time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))
 	return fixture
 }
@@ -405,8 +416,8 @@ func setIssueFixtureTimes(t *testing.T, root string, modified time.Time) {
 }
 
 type issueNeedleMatcher struct {
-	windows map[[16]byte]int
-	exact   []issueIndexedNeedle
+	windows    map[[16]byte]int
+	redactions []issueIndexedNeedle
 }
 
 type issueIndexedNeedle struct {
@@ -414,25 +425,29 @@ type issueIndexedNeedle struct {
 	index int
 }
 
-func newIssueNeedleMatcher(needles [][]byte) issueNeedleMatcher {
+func newIssueNeedleMatcher(needles, redactions [][]byte) issueNeedleMatcher {
 	matcher := issueNeedleMatcher{windows: make(map[[16]byte]int)}
 	for index, needle := range needles {
-		if len(needle) != 16 {
-			matcher.exact = append(matcher.exact, issueIndexedNeedle{value: needle, index: index})
+		if len(needle) < 16 {
 			continue
 		}
-		var window [16]byte
-		copy(window[:], needle)
-		if _, exists := matcher.windows[window]; !exists {
-			matcher.windows[window] = index
+		for offset := 0; offset+16 <= len(needle); offset++ {
+			var window [16]byte
+			copy(window[:], needle[offset:offset+16])
+			if _, exists := matcher.windows[window]; !exists {
+				matcher.windows[window] = index
+			}
 		}
+	}
+	for index, needle := range redactions {
+		matcher.redactions = append(matcher.redactions, issueIndexedNeedle{value: needle, index: len(needles) + index})
 	}
 	return matcher
 }
 
 func (matcher issueNeedleMatcher) find(rendered string) (int, bool) {
 	data := []byte(rendered)
-	for _, needle := range matcher.exact {
+	for _, needle := range matcher.redactions {
 		if bytes.Contains(data, needle.value) {
 			return needle.index, true
 		}
