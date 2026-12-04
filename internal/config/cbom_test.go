@@ -45,10 +45,36 @@ func TestLoad_NoCBOMBlock_DefaultsApply(t *testing.T) {
 	if cfg.CBOM.Enabled {
 		t.Error("CBOM.Enabled = true, want false")
 	}
+	if cfg.CBOM.Output != "" {
+		t.Errorf("CBOM.Output = %q, want empty", cfg.CBOM.Output)
+	}
 	if cfg.CBOM.MaxFileSizeMB != 16 {
 		t.Errorf("CBOM.MaxFileSizeMB = %d, want 16", cfg.CBOM.MaxFileSizeMB)
 	}
 	assertDefaultSeverities(t, cfg.CBOM.Severities)
+}
+
+func TestLoad_InvalidCBOMFileSizeIsError(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "zero", value: "0"},
+		{name: "negative", value: "-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			contents := "cbom:\n  max_file_size_mb: " + tt.value + "\n"
+			path := writeConfigFile(t, contents)
+			_, err := Load(path)
+			if err == nil {
+				t.Fatal("Load() error = nil, want invalid file size error")
+			}
+			if !strings.Contains(err.Error(), "cbom.max_file_size_mb") {
+				t.Errorf("Load() error = %q, want it to name cbom.max_file_size_mb", err)
+			}
+		})
+	}
 }
 
 func TestLoad_InvalidCBOMSeverityIsError(t *testing.T) {

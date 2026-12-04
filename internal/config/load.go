@@ -42,6 +42,10 @@ func Load(path string) (*Config, error) {
 }
 
 func validateConfig(cfg *Config) error {
+	if cfg.CBOM.MaxFileSizeMB <= 0 {
+		return fmt.Errorf("invalid config %q value %d: must be greater than zero", "cbom.max_file_size_mb", cfg.CBOM.MaxFileSizeMB)
+	}
+
 	severities := []struct {
 		key   string
 		value string
