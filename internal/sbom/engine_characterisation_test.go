@@ -1,6 +1,8 @@
 package sbom
 
 import (
+	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -166,8 +168,10 @@ func TestWriteCycloneDX_TwoRunsByteIdentical(t *testing.T) {
 }
 
 func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
-	inputHash := []byte("abc")
-	expectedHash := hex.EncodeToString(inputHash)
+	npmDigest := sha512.Sum512([]byte("npm-package"))
+	goDigest := sha256.Sum256([]byte("go-module"))
+	expectedHash := hex.EncodeToString(npmDigest[:])
+	goH1 := base64.StdEncoding.EncodeToString(goDigest[:])
 	bill := &model.SBOM{
 		Components: []model.SBOMComponent{{
 			Name:       "react",
@@ -177,7 +181,7 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 			Ecosystem:  "node",
 			Hashes: []model.Hash{{
 				Algorithm: "sha512",
-				Value:     base64.StdEncoding.EncodeToString(inputHash),
+				Value:     base64.StdEncoding.EncodeToString(npmDigest[:]),
 			}, {
 				Algorithm: "sha999",
 				Value:     "not a hash",
@@ -189,7 +193,7 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 			Ecosystem:  "go",
 			Hashes: []model.Hash{{
 				Algorithm: "sha256-dirhash",
-				Value:     "YWJj",
+				Value:     goH1,
 			}},
 		}},
 		Total: 2,
@@ -204,6 +208,7 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile(): %v", err)
 	}
+	cdxtest.Validate(t, data)
 	type componentOutput struct {
 		Name       string          `json:"name"`
 		Version    string          `json:"version"`
@@ -281,8 +286,9 @@ func TestWriteCycloneDX_ComponentMapping(t *testing.T) {
 			break
 		}
 	}
-	if goHash != "h1:YWJj" {
-		t.Errorf("Go h1 property = %q, want h1:YWJj", goHash)
+	wantGoH1 := "h1:" + goH1
+	if goHash != wantGoH1 {
+		t.Errorf("Go h1 property = %q, want %q", goHash, wantGoH1)
 	}
 	if len(goComponent.Hashes) != 0 {
 		t.Errorf("Go hashes = %v, want h1 value in a property", goComponent.Hashes)
