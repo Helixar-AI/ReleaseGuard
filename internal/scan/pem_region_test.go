@@ -62,9 +62,10 @@ func TestPEMTracker_Table(t *testing.T) {
 	}
 	restartedLines = append(restartedLines, begin)
 	restartedWant = append(restartedWant, nil)
+	restartedBodyLine := bodyShapeLine[:32]
 	for range 10 {
-		restartedLines = append(restartedLines, bodyShapeLine)
-		restartedWant = append(restartedWant, [][2]int{{0, len(bodyShapeLine)}})
+		restartedLines = append(restartedLines, restartedBodyLine)
+		restartedWant = append(restartedWant, [][2]int{{0, len(restartedBodyLine)}})
 	}
 	restartedLines = append(restartedLines, end)
 	restartedWant = append(restartedWant, nil)
