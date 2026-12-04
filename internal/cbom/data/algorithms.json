@@ -362,7 +362,8 @@
       "curve": "P-256",
       "aliases": [
         "secp256r1",
-        "prime256v1"
+        "prime256v1",
+        "ecdsa-sha2-256-nistp256"
       ]
     },
     {

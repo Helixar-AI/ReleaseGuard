@@ -421,6 +421,9 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 			if scheme.Algorithm == "" || scheme.Hash == "" || scheme.Role == "" {
 				return nil, fmt.Errorf("signing mode %q has an incomplete scheme", row.Mode)
 			}
+			if _, ok := catalogue.AlgorithmByName(scheme.Algorithm); !ok {
+				return nil, fmt.Errorf("signing mode %q scheme %q has no algorithm descriptor", row.Mode, scheme.Algorithm)
+			}
 			if err := validateMetadata("signing scheme "+scheme.Algorithm, scheme.Source, scheme.ConfirmedOn); err != nil {
 				return nil, err
 			}

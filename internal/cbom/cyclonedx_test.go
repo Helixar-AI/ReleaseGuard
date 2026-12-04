@@ -2,8 +2,12 @@ package cbom
 
 import (
 	"bytes"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/json"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -26,15 +30,37 @@ func TestBOM_ValidatesAgainstSchema(t *testing.T) {
 	cdxtest.Validate(t, doc)
 }
 
+func TestBOM_InventoryFixtureValidatesSchemaAndReferences(t *testing.T) {
+	inventory, catalogue := bomInventoryMixedFixture(t)
+	doc := encodeBOMTest(t, BuildBOM(inventory, catalogue, cdx.Meta{}))
+	cdxtest.Validate(t, doc)
+	var bom cyclonedx.BOM
+	if err := json.Unmarshal(doc, &bom); err != nil {
+		t.Fatal(err)
+	}
+	assertBOMReferencesResolve(t, &bom)
+	assertBOMRefsUnique(t, &bom)
+}
+
 func TestBOM_CryptoComponentsHaveTypeCryptographicAsset(t *testing.T) {
 	inventory, catalogue := bomTestInventory(t)
 	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
-	for _, component := range *bom.Components {
-		if component.Type != cyclonedx.ComponentTypeLibrary && component.Type != cyclonedx.ComponentTypeCryptographicAsset {
-			t.Errorf("component %q type = %q, want cryptographic-asset", component.BOMRef, component.Type)
+	doc := encodeBOMTest(t, bom)
+	var encoded struct {
+		Components []struct {
+			BOMRef string `json:"bom-ref"`
+			Type   string `json:"type"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(doc, &encoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, component := range encoded.Components {
+		if component.Type != string(cyclonedx.ComponentTypeLibrary) && component.Type != string(cyclonedx.ComponentTypeCryptographicAsset) {
+			t.Errorf("encoded component %q type = %q, want cryptographic-asset", component.BOMRef, component.Type)
 		}
 	}
-	if len(*bom.Components) == 0 {
+	if len(encoded.Components) == 0 {
 		t.Fatal("BuildBOM() emitted no components")
 	}
 }
@@ -76,6 +102,7 @@ func TestBOM_CertificateProperties(t *testing.T) {
 
 func TestBOM_CertificateKeyRef(t *testing.T) {
 	inventory, catalogue := bomTestInventory(t)
+	inventory.Assets = append(inventory.Assets[:2], inventory.Assets[3:]...)
 	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
 	certificate := componentByRef(t, bom, "crypto/certificate/sha256:cert-digest")
 	publicKeyRef := string(certificate.CryptoProperties.CertificateProperties.SubjectPublicKeyRef)
@@ -85,6 +112,46 @@ func TestBOM_CertificateKeyRef(t *testing.T) {
 	}
 	if publicKey.CryptoProperties.RelatedCryptoMaterialProperties.Type != cyclonedx.RelatedCryptoMaterialTypePublicKey {
 		t.Errorf("derived key type = %q", publicKey.CryptoProperties.RelatedCryptoMaterialProperties.Type)
+	}
+	assertHasProperty(t, publicKey.Properties, "releaseguard:cbom:class", string(model.CryptoClassClassicalPriority))
+	assertHasProperty(t, publicKey.Properties, "releaseguard:cbom:usage", string(model.CryptoUsageUndetermined))
+	for _, property := range *publicKey.Properties {
+		if property.Name == "releaseguard:cbom:rule" || property.Name == "releaseguard:cbom:transition:deprecatedAfter" || property.Name == "releaseguard:cbom:transition:disallowedAfter" {
+			t.Errorf("derived public key has unsupported property %q", property.Name)
+		}
+	}
+	dependency := dependencyByRef(t, bom, publicKeyRef)
+	if got := dependencyStrings(dependency.Dependencies); !bomContainsString(got, "crypto/algorithm/p-256") {
+		t.Errorf("derived public-key dependsOn = %v, want its algorithm", got)
+	}
+}
+
+func TestBOM_InventoryDerivedPublicKeysHaveNoRuleOrTransitionProperties(t *testing.T) {
+	root := t.TempDir()
+	catalogue := loadCatalogueForTest(t)
+	key := cbomtest.GenECDSA(t, elliptic.P256())
+	_, _, certificateDER := cbomtest.SelfSignedCert(t, key)
+	artifact := writeInventoryArtifact(t, root, "cert.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", certificateDER), "text/plain")
+	inventory, err := Inventory(root, []model.Artifact{artifact}, config.DefaultConfig(), catalogue)
+	if err != nil {
+		t.Fatalf("Inventory() error = %v", err)
+	}
+	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	found := false
+	for _, asset := range inventory.Assets {
+		if asset.Kind != model.CryptoAssetPublicKey || len(asset.Occurrences) != 0 {
+			continue
+		}
+		found = true
+		component := componentByRef(t, bom, assetBOMRef(asset))
+		for _, property := range *component.Properties {
+			if property.Name == propertyRule || property.Name == propertyTransitionDeprecatedAfter || property.Name == propertyTransitionDisallowedAfter {
+				t.Errorf("inventory-derived public key has unsupported property %q", property.Name)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Inventory() did not produce a public key without occurrences")
 	}
 }
 
@@ -126,14 +193,62 @@ func TestBOM_KeyProperties_ValueNeverSet(t *testing.T) {
 }
 
 func TestBOM_EncodedDocumentContainsNoPrivateKeyMaterial(t *testing.T) {
-	key := cbomtest.GenRSA(t, 1024)
-	material, err := x509.MarshalPKCS8PrivateKey(key)
+	root := t.TempDir()
+	catalogue := loadCatalogueForTest(t)
+	rsaKey := cbomtest.GenRSA(t, 2048)
+	rsaPKCS1 := x509.MarshalPKCS1PrivateKey(rsaKey)
+	var err error
+	rsaPKCS8, err := x509.MarshalPKCS8PrivateKey(rsaKey)
 	if err != nil {
-		t.Fatal("marshal generated test key")
+		t.Fatalf("marshal generated RSA key as PKCS#8: %v", err)
 	}
-	inventory, catalogue := bomTestInventory(t)
-	doc := encodeBOMTest(t, BuildBOM(inventory, catalogue, cdx.Meta{}))
-	if cbomtest.ScanForNeedles(string(doc), cbomtest.LeakNeedles(material)) {
+	ecKey := cbomtest.GenECDSA(t, elliptic.P256())
+	ecSEC1, err := x509.MarshalECPrivateKey(ecKey)
+	if err != nil {
+		t.Fatalf("marshal generated EC key: %v", err)
+	}
+	ecPKCS8, err := x509.MarshalPKCS8PrivateKey(ecKey)
+	if err != nil {
+		t.Fatalf("marshal generated EC key as PKCS#8: %v", err)
+	}
+	artifacts := []model.Artifact{
+		writeInventoryArtifact(t, root, "keys/rsa-pkcs1.pem", encodePEMForInventoryTest("RSA "+"PRIVATE KEY", rsaPKCS1), "text/plain"),
+		writeInventoryArtifact(t, root, "keys/rsa-pkcs8.pem", encodePEMForInventoryTest("PRIVATE KEY", rsaPKCS8), "text/plain"),
+		writeInventoryArtifact(t, root, "keys/ec-sec1.pem", encodePEMForInventoryTest("EC "+"PRIVATE KEY", ecSEC1), "text/plain"),
+		writeInventoryArtifact(t, root, "keys/ec-pkcs8.pem", encodePEMForInventoryTest("PRIVATE KEY", ecPKCS8), "text/plain"),
+	}
+	inventory, err := Inventory(root, artifacts, config.DefaultConfig(), catalogue)
+	if err != nil {
+		t.Fatalf("Inventory() error = %v", err)
+	}
+	var rsaKeyFound, ecKeyFound bool
+	for _, asset := range inventory.Assets {
+		if asset.Kind != model.CryptoAssetPrivateKey || asset.Algorithm == nil {
+			continue
+		}
+		rsaKeyFound = rsaKeyFound || asset.Algorithm.Family == AlgorithmFamilyRSA
+		ecKeyFound = ecKeyFound || asset.Algorithm.Family == AlgorithmFamilyECDSA
+	}
+	if !rsaKeyFound || !ecKeyFound {
+		t.Fatal("Inventory() did not include both generated RSA and EC private keys")
+	}
+	libraries := LibraryAssets([]model.SBOMComponent{{
+		Name: "golang.org/x/crypto", Version: "v0.58.0", PackageURL: "pkg:golang/golang.org/x/crypto@v0.58.0", Ecosystem: "go",
+	}}, catalogue)
+	if len(libraries) != 1 {
+		t.Fatalf("LibraryAssets() returned %d assets, want one catalogue library", len(libraries))
+	}
+	inventory.Assets = append(inventory.Assets, libraries...)
+	inventory.Assets = append(inventory.Assets, SigningAsset(config.SigningConfig{Enabled: true, Mode: "keyless"}, catalogue))
+	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	componentByRef(t, bom, libraries[0].Ref)
+	if bom.Metadata.Tools == nil || bom.Metadata.Tools.Components == nil || len(*bom.Metadata.Tools.Components) == 0 {
+		t.Fatal("tool signing component is missing from leak test BOM")
+	}
+	assertHasProperty(t, (*bom.Metadata.Tools.Components)[0].Properties, propertySigningMode, "keyless")
+	doc := encodeBOMTest(t, bom)
+	needles := cbomtest.LeakNeedles(rsaPKCS1, rsaPKCS8, ecSEC1, ecPKCS8)
+	if cbomtest.ScanForNeedles(string(doc), needles) {
 		t.Fatal("encoded BOM contains generated private key material")
 	}
 }
@@ -145,6 +260,45 @@ func TestBOM_UnfingerprintedAssetsKeepOccurrenceReferences(t *testing.T) {
 	if component.BOMRef != inventory.Assets[1].Ref {
 		t.Errorf("unfingerprinted key bom-ref = %q, want occurrence reference %q", component.BOMRef, inventory.Assets[1].Ref)
 	}
+	if strings.Contains(component.BOMRef, "sha256:") {
+		t.Errorf("unfingerprinted key bom-ref contains fingerprint form: %q", component.BOMRef)
+	}
+	properties := component.CryptoProperties.RelatedCryptoMaterialProperties
+	if properties == nil {
+		t.Fatal("unfingerprinted key properties are missing")
+	}
+	if properties.Value != "" || properties.ID != "" {
+		t.Errorf("unfingerprinted key value or identifier is set: value-present=%v id=%q", properties.Value != "", properties.ID)
+	}
+	var encoded struct {
+		Components []struct {
+			BOMRef           string `json:"bom-ref"`
+			CryptoProperties struct {
+				Related map[string]json.RawMessage `json:"relatedCryptoMaterialProperties"`
+			} `json:"cryptoProperties"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(encodeBOMTest(t, bom), &encoded); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range encoded.Components {
+		if candidate.BOMRef != component.BOMRef {
+			continue
+		}
+		found = true
+		if strings.Contains(candidate.BOMRef, "sha256:") {
+			t.Errorf("encoded unfingerprinted key bom-ref contains fingerprint form: %q", candidate.BOMRef)
+		}
+		for _, name := range []string{"value", "id"} {
+			if _, exists := candidate.CryptoProperties.Related[name]; exists {
+				t.Errorf("encoded unfingerprinted key has %q set", name)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("encoded unfingerprinted key component is missing")
+	}
 }
 
 func TestBOM_AlgorithmComponentsFromAllFiveSources(t *testing.T) {
@@ -155,7 +309,7 @@ func TestBOM_AlgorithmComponentsFromAllFiveSources(t *testing.T) {
 		"crypto/algorithm/sha1-rsa",
 		"crypto/algorithm/ml-dsa-65",
 		"crypto/algorithm/ml-kem-768",
-		"crypto/algorithm/ecdsa-sha2-256-nistp256",
+		"crypto/algorithm/p-256",
 	} {
 		componentByRef(t, bom, ref)
 	}
@@ -255,16 +409,23 @@ func TestBOM_SignatureAlgorithmClassifiedByHashOnly(t *testing.T) {
 	certificate := inventory.Assets[0]
 	certificate.Ref = "crypto/certificate/sha256:second-cert-digest"
 	certificate.Fingerprint.Value = "second-cert-digest"
-	certificate.SignatureAlgorithm = "SHA256-RSA"
+	certificate.SignatureAlgorithm = "ECDSA-SHA256"
 	certificate.Certificate = &model.CertificateInfo{Subject: "CN=second certificate", Format: "DER"}
 	inventory.Assets = append(inventory.Assets, certificate)
 	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
-	if got := propertyValues(componentByRef(t, bom, "crypto/algorithm/sha1-rsa"), "releaseguard:cbom:class"); !bomContainsString(got, string(model.CryptoClassDeprecated)) {
+	sha1 := componentByRef(t, bom, "crypto/algorithm/sha1-rsa")
+	if got := propertyValues(sha1, "releaseguard:cbom:class"); !bomContainsString(got, string(model.CryptoClassDeprecated)) {
 		t.Errorf("SHA-1 signature class property = %v, want deprecated", got)
 	}
-	sha256 := componentByRef(t, bom, "crypto/algorithm/sha256-rsa")
+	if got := sha1.CryptoProperties.AlgorithmProperties.Primitive; got != cyclonedx.CryptoPrimitiveSignature {
+		t.Errorf("SHA-1 signature primitive = %q, want signature", got)
+	}
+	sha256 := componentByRef(t, bom, "crypto/algorithm/ecdsa-sha256")
 	if got := propertyValues(sha256, "releaseguard:cbom:class"); !bomContainsString(got, string(model.CryptoClassUnclassified)) {
 		t.Errorf("SHA-256 signature class property = %v, want unclassified", got)
+	}
+	if got := sha256.CryptoProperties.AlgorithmProperties.Primitive; got != cyclonedx.CryptoPrimitiveSignature {
+		t.Errorf("SHA-256 signature primitive = %q, want signature", got)
 	}
 	if got := propertyValues(sha256, "releaseguard:cbom:note"); !bomContainsString(got, string(model.CryptoNoteSignerKeySizeUnknown)) {
 		t.Errorf("SHA-256 signature notes = %v, want signer-key-size-unknown", got)
@@ -343,9 +504,76 @@ func TestBOM_CompositeDependsOnConstituents(t *testing.T) {
 	}
 }
 
+func TestBOM_CompositeCertificateSignatureKeepsCombiner(t *testing.T) {
+	inventory, catalogue := bomTestInventory(t)
+	composite, ok := catalogue.AlgorithmByName("ML-DSA-44+RSA-2048-PSS-SHA256")
+	if !ok || composite.Primitive != "combiner" {
+		t.Fatal("catalogue composite signature descriptor is missing")
+	}
+	certificate := inventory.Assets[0]
+	certificate.SignatureAlgorithm = composite.Name
+	inventory.Assets = []model.CryptoAsset{certificate}
+	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	ref := algorithmRef(composite.Name, catalogue)
+	component := componentByRef(t, bom, ref)
+	if got := component.CryptoProperties.AlgorithmProperties.Primitive; got != cyclonedx.CryptoPrimitiveCombiner {
+		t.Errorf("composite certificate signature primitive = %q, want combiner", got)
+	}
+	dependency := dependencyByRef(t, bom, ref)
+	dependencies := dependencyStrings(dependency.Dependencies)
+	if len(dependencies) != 2 {
+		t.Fatalf("composite certificate signature dependsOn = %v, want exactly two constituents", dependencies)
+	}
+	for _, name := range []string{"ML-DSA-44", "RSA-2048"} {
+		constituent := algorithmRef(name, catalogue)
+		if !bomContainsString(dependencies, constituent) {
+			t.Errorf("composite certificate signature dependsOn = %v, missing %q", dependencies, constituent)
+		}
+		componentByRef(t, bom, constituent)
+	}
+}
+
+func TestBOM_CombinerCatalogRowsResolveTwoConstituents(t *testing.T) {
+	catalogue := loadCatalogueForTest(t)
+	var composites []string
+	for _, row := range algorithmRowsForTest(t) {
+		if row.Primitive == "combiner" && strings.Contains(row.Name, "+") {
+			composites = append(composites, row.Name)
+		}
+	}
+	if len(composites) == 0 {
+		t.Fatal("catalogue has no named combiner rows")
+	}
+	inventory := &model.CryptoInventory{Assets: []model.CryptoAsset{{
+		Ref: "crypto/bundle/combiners", Kind: model.CryptoAssetCertificateBundle,
+		Bundle: &model.BundleInfo{ByAlgorithm: make([]model.NameCount, len(composites))},
+	}}}
+	for index, name := range composites {
+		inventory.Assets[0].Bundle.ByAlgorithm[index] = model.NameCount{Name: name, Count: 1}
+	}
+	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	for _, name := range composites {
+		ref := algorithmRef(name, catalogue)
+		dependency := dependencyByRef(t, bom, ref)
+		dependencies := dependencyStrings(dependency.Dependencies)
+		if len(dependencies) != 2 {
+			t.Errorf("combiner %q dependsOn %v, want exactly two constituents", name, dependencies)
+			continue
+		}
+		for _, constituent := range dependencies {
+			componentByRef(t, bom, constituent)
+		}
+	}
+}
+
 func TestBOM_EveryReferenceResolves(t *testing.T) {
 	inventory, catalogue := bomTestInventory(t)
 	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	assertBOMReferencesResolve(t, bom)
+}
+
+func assertBOMReferencesResolve(t *testing.T, bom *cyclonedx.BOM) {
+	t.Helper()
 	known := map[string]bool{"release": true}
 	if bom.Metadata != nil && bom.Metadata.Tools != nil && bom.Metadata.Tools.Components != nil {
 		for _, component := range *bom.Metadata.Tools.Components {
@@ -406,6 +634,11 @@ func TestBOM_EveryReferenceResolves(t *testing.T) {
 func TestBOM_BomRefsUnique(t *testing.T) {
 	inventory, catalogue := bomTestInventory(t)
 	bom := BuildBOM(inventory, catalogue, cdx.Meta{})
+	assertBOMRefsUnique(t, bom)
+}
+
+func assertBOMRefsUnique(t *testing.T, bom *cyclonedx.BOM) {
+	t.Helper()
 	seen := map[string]bool{}
 	add := func(ref string) {
 		t.Helper()
@@ -495,12 +728,23 @@ func TestBOM_SigningPropertiesOnToolComponent(t *testing.T) {
 	assertHasProperty(t, tool.Properties, "releaseguard:signing:hash", "SHA-256")
 	assertHasProperty(t, tool.Properties, "releaseguard:signing:note", inventory.Assets[7].Signing.Note)
 	assertHasProperty(t, tool.Properties, "releaseguard:cbom:rule", "RG-CRYPTO-110@1")
-	signingAlgorithm := componentByRef(t, bom, "crypto/algorithm/ecdsa-sha2-256-nistp256")
+	toolDependency := dependencyByRef(t, bom, "tool/releaseguard")
+	if toolDependency.Dependencies == nil || len(*toolDependency.Dependencies) != 1 {
+		t.Fatalf("tool signing dependencies = %v, want one scheme algorithm", dependencyStrings(toolDependency.Dependencies))
+	}
+	signingAlgorithm := componentByRef(t, bom, string((*toolDependency.Dependencies)[0]))
 	if signingAlgorithm.CryptoProperties.AlgorithmProperties.Primitive != cyclonedx.CryptoPrimitiveSignature {
 		t.Errorf("signing scheme primitive = %q, want signature", signingAlgorithm.CryptoProperties.AlgorithmProperties.Primitive)
 	}
-	if dependencyByRef(t, bom, "tool/releaseguard").Dependencies == nil {
-		t.Fatal("tool signing algorithm dependency is missing")
+	if got := propertyValues(signingAlgorithm, "releaseguard:cbom:class"); !bomContainsString(got, string(model.CryptoClassClassicalPriority)) {
+		t.Errorf("signing scheme class = %v, want classical-priority", got)
+	}
+	algorithmProperties := signingAlgorithm.CryptoProperties.AlgorithmProperties
+	if algorithmProperties.ClassicalSecurityLevel == nil || *algorithmProperties.ClassicalSecurityLevel != 128 {
+		t.Errorf("signing scheme classical level = %v, want 128", algorithmProperties.ClassicalSecurityLevel)
+	}
+	if algorithmProperties.NistQuantumSecurityLevel == nil || *algorithmProperties.NistQuantumSecurityLevel != 0 {
+		t.Errorf("signing scheme NIST quantum level = %v, want 0", algorithmProperties.NistQuantumSecurityLevel)
 	}
 }
 
@@ -596,6 +840,76 @@ func TestBOM_EncodingIsDeterministicAndUsesSuppliedTime(t *testing.T) {
 	if document.Metadata.Timestamp != wantTimestamp {
 		t.Errorf("timestamp = %q", document.Metadata.Timestamp)
 	}
+}
+
+func bomInventoryMixedFixture(t *testing.T) (*model.CryptoInventory, *Catalogue) {
+	t.Helper()
+	root := t.TempDir()
+	catalogue := loadCatalogueForTest(t)
+
+	rsaKey := cbomtest.GenRSA(t, 2048)
+	_, _, pemCertificateDER := cbomtest.SelfSignedCert(t, rsaKey)
+	ecdsaKey := cbomtest.GenECDSA(t, elliptic.P256())
+	_, _, derCertificate := cbomtest.SelfSignedCert(t, ecdsaKey)
+	privateKeyDER, err := x509.MarshalPKCS8PrivateKey(ecdsaKey)
+	if err != nil {
+		t.Fatalf("marshal generated private key: %v", err)
+	}
+
+	var bundle bytes.Buffer
+	for range 12 {
+		_, _, certificateDER := cbomtest.CACert(t, cbomtest.GenECDSA(t, elliptic.P256()), nil, nil)
+		bundle.Write(encodePEMForInventoryTest("CERTIFI"+"CATE", certificateDER))
+	}
+	prime, err := rand.Prime(rand.Reader, 1024)
+	if err != nil {
+		t.Fatalf("generate parameters: %v", err)
+	}
+	parametersDER, err := asn1.Marshal(struct {
+		Prime     *big.Int
+		Generator *big.Int
+	}{Prime: prime, Generator: big.NewInt(2)})
+	if err != nil {
+		t.Fatalf("marshal generated parameters: %v", err)
+	}
+
+	artifacts := []model.Artifact{
+		writeInventoryArtifact(t, root, "certs/leaf.pem", encodePEMForInventoryTest("CERTIFI"+"CATE", pemCertificateDER), "text/plain"),
+		writeInventoryArtifact(t, root, "certs/leaf.der", derCertificate, "application/pkix-cert"),
+		writeInventoryArtifact(t, root, "keys/private.pem", encodePEMForInventoryTest("PRIVATE KEY", privateKeyDER), "text/plain"),
+		writeInventoryArtifact(t, root, "certs/roots.pem", bundle.Bytes(), "text/plain"),
+		writeInventoryArtifact(t, root, "keys/dh-params.pem", encodePEMForInventoryTest("DH PARAMETERS", parametersDER), "text/plain"),
+		writeInventoryArtifact(t, root, "keys/store.p12", []byte("generated container fixture"), "application/octet-stream"),
+	}
+	inventory, err := Inventory(root, artifacts, config.DefaultConfig(), catalogue)
+	if err != nil {
+		t.Fatalf("Inventory() error = %v", err)
+	}
+	var fingerprintedPrivateKey, hasBundle, hasParameters, hasContainer bool
+	certificateFormats := map[string]bool{}
+	for _, asset := range inventory.Assets {
+		switch asset.Kind {
+		case model.CryptoAssetPrivateKey:
+			if asset.Fingerprint.Value != "" && asset.Fingerprint.Scheme != model.FingerprintSchemeNone {
+				fingerprintedPrivateKey = true
+			}
+			if asset.Name == "PKCS#12" {
+				hasContainer = true
+			}
+		case model.CryptoAssetCertificate:
+			if asset.Certificate != nil {
+				certificateFormats[asset.Certificate.Format] = true
+			}
+		case model.CryptoAssetCertificateBundle:
+			hasBundle = true
+		case model.CryptoAssetParameters:
+			hasParameters = true
+		}
+	}
+	if !fingerprintedPrivateKey || !certificateFormats["pem"] || !certificateFormats["der"] || !hasBundle || !hasParameters || !hasContainer {
+		t.Fatal("Inventory() did not produce every required mixed-fixture asset type")
+	}
+	return inventory, catalogue
 }
 
 func bomTestInventory(t *testing.T) (*model.CryptoInventory, *Catalogue) {

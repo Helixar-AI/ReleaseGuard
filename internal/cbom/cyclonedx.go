@@ -41,12 +41,13 @@ const (
 )
 
 type algorithmSummary struct {
-	name             string
-	descriptor       model.AlgorithmDescriptor
-	known            bool
-	signatureUsage   bool
-	keyExchangeUsage bool
-	unknownSignerKey bool
+	name                 string
+	descriptor           model.AlgorithmDescriptor
+	known                bool
+	signatureUsage       bool
+	keyExchangeUsage     bool
+	certificateSignature bool
+	unknownSignerKey     bool
 }
 
 type dependencySets struct {
@@ -61,10 +62,12 @@ func BuildBOM(inv *model.CryptoInventory, cat *Catalogue, meta cdx.Meta) *cyclon
 
 	algorithmComponents := algorithmComponents(inv, cat)
 	components := make([]cyclonedx.Component, 0, len(algorithmComponents)+assetCount(inv))
+	componentIndexes := make(map[string]int, len(algorithmComponents)+assetCount(inv))
 	for _, component := range algorithmComponents {
-		components = appendUniqueComponent(components, component)
+		components = appendUniqueComponent(components, componentIndexes, component)
 	}
 
+	dependencies := make(map[string]*dependencySets)
 	var releaseDependencies []string
 	if inv != nil {
 		for _, asset := range inv.Assets {
@@ -72,16 +75,15 @@ func BuildBOM(inv *model.CryptoInventory, cat *Catalogue, meta cdx.Meta) *cyclon
 			if !ok {
 				continue
 			}
-			components = appendUniqueComponent(components, component)
+			components = appendUniqueComponent(components, componentIndexes, component)
 			if topLevelAsset(asset) {
 				releaseDependencies = append(releaseDependencies, component.BOMRef)
 			}
 		}
-		components = addCertificatePublicKeys(components, inv.Assets, cat)
+		components = addCertificatePublicKeys(components, componentIndexes, inv.Assets, cat, dependencies)
 	}
 	bom.Components = &components
 
-	dependencies := make(map[string]*dependencySets)
 	addDependency(dependencies, "release", releaseDependencies, nil)
 	if inv != nil {
 		for _, asset := range inv.Assets {
@@ -190,6 +192,9 @@ func collectAlgorithms(inv *model.CryptoInventory, cat *Catalogue) map[string]al
 		if usage == model.CryptoUsageKeyExchange {
 			entry.keyExchangeUsage = true
 		}
+		if signatureAlgorithm {
+			entry.certificateSignature = true
+		}
 		if signerKeyUnknown {
 			entry.unknownSignerKey = true
 		}
@@ -267,6 +272,9 @@ func resolveAlgorithm(name string, hint *model.AlgorithmDescriptor, cat *Catalog
 }
 
 func algorithmPrimitive(algorithm algorithmSummary) string {
+	if algorithm.certificateSignature && algorithm.descriptor.Primitive != "combiner" {
+		return string(cyclonedx.CryptoPrimitiveSignature)
+	}
 	primitive := algorithm.descriptor.Primitive
 	if algorithm.signatureUsage && !algorithm.keyExchangeUsage && (primitive == "" || primitive == "other" || primitive == "pke" || primitive == "unknown") {
 		return string(cyclonedx.CryptoPrimitiveSignature)
@@ -403,7 +411,12 @@ func keyComponent(asset model.CryptoAsset, cat *Catalogue) cyclonedx.Component {
 	if asset.Kind == model.CryptoAssetPrivateKey && asset.Detection == model.CryptoDetectionParsed && asset.Key != nil && !asset.Key.Encrypted {
 		material.SecuredBy = &cyclonedx.SecuredBy{Mechanism: "Software"}
 	}
-	properties := assetProperties(asset, asset.Kind == model.CryptoAssetPrivateKey)
+	propertiesAsset := asset
+	if propertiesAsset.Kind == model.CryptoAssetPublicKey && len(propertiesAsset.Occurrences) == 0 {
+		propertiesAsset.Classification.Rule = nil
+		propertiesAsset.Classification.Transition = nil
+	}
+	properties := assetProperties(propertiesAsset, asset.Kind == model.CryptoAssetPrivateKey)
 	component := cyclonedx.Component{
 		BOMRef: assetBOMRef(asset),
 		Type:   cyclonedx.ComponentTypeCryptographicAsset,
@@ -520,18 +533,22 @@ func libraryComponent(asset model.CryptoAsset) cyclonedx.Component {
 	}
 }
 
-func addCertificatePublicKeys(components []cyclonedx.Component, assets []model.CryptoAsset, cat *Catalogue) []cyclonedx.Component {
+func addCertificatePublicKeys(components []cyclonedx.Component, componentIndexes map[string]int, assets []model.CryptoAsset, cat *Catalogue, dependencies map[string]*dependencySets) []cyclonedx.Component {
 	for _, asset := range assets {
 		if asset.Kind != model.CryptoAssetCertificate || asset.Certificate == nil || asset.Certificate.SPKIFingerprint == "" {
 			continue
 		}
 		ref := publicKeyRef(asset.Certificate.SPKIFingerprint)
-		if componentIndex(components, ref) >= 0 {
+		if _, exists := componentIndex(componentIndexes, ref); exists {
 			continue
 		}
 		name := "public key"
 		if asset.Algorithm != nil && asset.Algorithm.Name != "" {
 			name = asset.Algorithm.Name
+		}
+		class := model.CryptoClassUnclassified
+		if asset.Algorithm != nil && asset.Algorithm.Class != "" {
+			class = asset.Algorithm.Class
 		}
 		derived := model.CryptoAsset{
 			Ref:            ref,
@@ -540,11 +557,14 @@ func addCertificatePublicKeys(components []cyclonedx.Component, assets []model.C
 			Algorithm:      asset.Algorithm,
 			Fingerprint:    model.Fingerprint{Scheme: model.FingerprintSchemeSHA256SPKI, Value: asset.Certificate.SPKIFingerprint},
 			Key:            &model.KeyInfo{Type: "public key", Format: "PKIX", SizeBits: algorithmKeyBits(asset.Algorithm)},
-			Classification: asset.Classification,
+			Classification: model.Classification{Class: class, Usage: model.CryptoUsageUndetermined},
 			Detection:      asset.Detection,
 		}
 		component := keyComponent(derived, cat)
-		components = appendUniqueComponent(components, component)
+		components = appendUniqueComponent(components, componentIndexes, component)
+		if derived.Algorithm != nil && derived.Algorithm.Name != "" {
+			addDependency(dependencies, ref, []string{algorithmRef(derived.Algorithm.Name, cat)}, nil)
+		}
 	}
 	return components
 }
@@ -615,17 +635,7 @@ func assetEvidence(occurrences []model.Occurrence) *cyclonedx.Evidence {
 		evidence = append(evidence, item)
 	}
 	sort.Slice(evidence, func(i, j int) bool {
-		if evidence[i].Location != evidence[j].Location {
-			return evidence[i].Location < evidence[j].Location
-		}
-		leftLine, rightLine := 0, 0
-		if evidence[i].Line != nil {
-			leftLine = *evidence[i].Line
-		}
-		if evidence[j].Line != nil {
-			rightLine = *evidence[j].Line
-		}
-		return leftLine < rightLine
+		return occurrenceLess(evidence[i], evidence[j])
 	})
 	return &cyclonedx.Evidence{Occurrences: &evidence}
 }
@@ -699,22 +709,19 @@ func assetCount(inv *model.CryptoInventory) int {
 	return len(inv.Assets)
 }
 
-func appendUniqueComponent(components []cyclonedx.Component, component cyclonedx.Component) []cyclonedx.Component {
-	index := componentIndex(components, component.BOMRef)
-	if index < 0 {
+func appendUniqueComponent(components []cyclonedx.Component, componentIndexes map[string]int, component cyclonedx.Component) []cyclonedx.Component {
+	index, exists := componentIndex(componentIndexes, component.BOMRef)
+	if !exists {
+		componentIndexes[component.BOMRef] = len(components)
 		return append(components, component)
 	}
 	components[index].Evidence = mergeEvidence(components[index].Evidence, component.Evidence)
 	return components
 }
 
-func componentIndex(components []cyclonedx.Component, ref string) int {
-	for index := range components {
-		if components[index].BOMRef == ref {
-			return index
-		}
-	}
-	return -1
+func componentIndex(componentIndexes map[string]int, ref string) (int, bool) {
+	index, exists := componentIndexes[ref]
+	return index, exists
 }
 
 func mergeEvidence(left, right *cyclonedx.Evidence) *cyclonedx.Evidence {
@@ -730,17 +737,7 @@ func mergeEvidence(left, right *cyclonedx.Evidence) *cyclonedx.Evidence {
 	}
 	occurrences = append(occurrences, (*right.Occurrences)...)
 	sort.Slice(occurrences, func(i, j int) bool {
-		if occurrences[i].Location != occurrences[j].Location {
-			return occurrences[i].Location < occurrences[j].Location
-		}
-		leftLine, rightLine := 0, 0
-		if occurrences[i].Line != nil {
-			leftLine = *occurrences[i].Line
-		}
-		if occurrences[j].Line != nil {
-			rightLine = *occurrences[j].Line
-		}
-		return leftLine < rightLine
+		return occurrenceLess(occurrences[i], occurrences[j])
 	})
 	unique := occurrences[:0]
 	for _, occurrence := range occurrences {
@@ -753,17 +750,21 @@ func mergeEvidence(left, right *cyclonedx.Evidence) *cyclonedx.Evidence {
 }
 
 func sameOccurrence(left, right cyclonedx.EvidenceOccurrence) bool {
+	return !occurrenceLess(left, right) && !occurrenceLess(right, left)
+}
+
+func occurrenceLess(left, right cyclonedx.EvidenceOccurrence) bool {
 	if left.Location != right.Location {
-		return false
+		return left.Location < right.Location
 	}
-	leftLine, rightLine := 0, 0
-	if left.Line != nil {
-		leftLine = *left.Line
+	return occurrenceLine(left) < occurrenceLine(right)
+}
+
+func occurrenceLine(occurrence cyclonedx.EvidenceOccurrence) int {
+	if occurrence.Line == nil {
+		return 0
 	}
-	if right.Line != nil {
-		rightLine = *right.Line
-	}
-	return leftLine == rightLine
+	return *occurrence.Line
 }
 
 func addAssetDependencies(dependencies map[string]*dependencySets, asset model.CryptoAsset, cat *Catalogue) {

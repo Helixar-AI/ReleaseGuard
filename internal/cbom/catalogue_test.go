@@ -581,6 +581,14 @@ func TestCatalogue_LoadRequiresEvidenceOrPolicyBasis(t *testing.T) {
 	}
 }
 
+func TestCatalogue_SigningSchemeRequiresAlgorithmDescriptor(t *testing.T) {
+	doc, algorithms, transition, libraries, signing := catalogueDocumentsForTest(t)
+	signing.Signing[0].Schemes[0].Algorithm = "scheme-without-descriptor"
+	if _, err := newCatalogue(doc, algorithms, transition, libraries, signing); err == nil {
+		t.Fatal("newCatalogue accepted a signing scheme without an algorithm descriptor")
+	}
+}
+
 func TestCatalogue_RulesDoNotUsePolicyPlaceholdersAsSources(t *testing.T) {
 	data := readCatalogueJSON(t, "rules.json")
 	for _, value := range data["rules"].([]any) {
