@@ -406,7 +406,7 @@ func setIssueFixtureTimes(t *testing.T, root string, modified time.Time) {
 
 type issueNeedleMatcher struct {
 	windows map[[16]byte]int
-	short   []issueIndexedNeedle
+	exact   []issueIndexedNeedle
 }
 
 type issueIndexedNeedle struct {
@@ -417,16 +417,14 @@ type issueIndexedNeedle struct {
 func newIssueNeedleMatcher(needles [][]byte) issueNeedleMatcher {
 	matcher := issueNeedleMatcher{windows: make(map[[16]byte]int)}
 	for index, needle := range needles {
-		if len(needle) < 16 {
-			matcher.short = append(matcher.short, issueIndexedNeedle{value: needle, index: index})
+		if len(needle) != 16 {
+			matcher.exact = append(matcher.exact, issueIndexedNeedle{value: needle, index: index})
 			continue
 		}
-		for offset := 0; offset+16 <= len(needle); offset++ {
-			var window [16]byte
-			copy(window[:], needle[offset:offset+16])
-			if _, exists := matcher.windows[window]; !exists {
-				matcher.windows[window] = index
-			}
+		var window [16]byte
+		copy(window[:], needle)
+		if _, exists := matcher.windows[window]; !exists {
+			matcher.windows[window] = index
 		}
 	}
 	return matcher
@@ -434,7 +432,7 @@ func newIssueNeedleMatcher(needles [][]byte) issueNeedleMatcher {
 
 func (matcher issueNeedleMatcher) find(rendered string) (int, bool) {
 	data := []byte(rendered)
-	for _, needle := range matcher.short {
+	for _, needle := range matcher.exact {
 		if bytes.Contains(data, needle.value) {
 			return needle.index, true
 		}
