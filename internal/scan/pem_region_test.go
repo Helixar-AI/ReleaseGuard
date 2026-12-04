@@ -34,6 +34,12 @@ func TestPEMTracker_Table(t *testing.T) {
 		nil,
 	}
 
+	carriedLine := "before" + begin + "body" + end + "after"
+	carriedLineWant := [][][2]int{
+		nil,
+		{{0, len("before")}, {len("before") + len(begin), strings.Index(carriedLine, end)}},
+	}
+
 	crlfLines := []string{begin + "\r", "body\r", end + "\r"}
 	crlfWant := [][][2]int{nil, {{0, len("body\r")}}, nil}
 
@@ -55,6 +61,7 @@ func TestPEMTracker_Table(t *testing.T) {
 		{name: "begin and end on one line", lines: []string{sameLine}, want: sameLineWant},
 		{name: "500-line limit", lines: longBlockLines, want: longBlockWant},
 		{name: "end label differs", lines: differentLabelLines, want: differentLabelWant},
+		{name: "marker text excluded from carried range", lines: []string{begin, carriedLine}, want: carriedLineWant},
 		{name: "CRLF content", lines: crlfLines, want: crlfWant},
 		{name: "two blocks on one line", lines: []string{twoBlocks}, want: twoBlocksWant},
 	}

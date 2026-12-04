@@ -14,7 +14,7 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/scan"
 )
 
-func TestBuildBody_SecretFindingsOnPEMFilesCarryNoBodyCharacters(t *testing.T) {
+func TestBuildBody_PEMFindingsCarryNoBodyCharacters(t *testing.T) {
 	root := t.TempDir()
 	artifacts, bodyLines := writeIssuePEMFixtures(t, root)
 	findings, err := (&scan.SecretsScanner{}).Scan(root, artifacts, &config.Config{})

@@ -81,17 +81,34 @@ func TestSecrets_PatternEvidenceInsidePEMBodyIsFixed(t *testing.T) {
 
 func TestSecrets_PrivateKeyMarkerEvidenceUnchanged(t *testing.T) {
 	root := t.TempDir()
-	pemBytes := pem.EncodeToMemory(&pem.Block{
+	entropyPEM := pem.EncodeToMemory(&pem.Block{
 		Type:  "RSA PRIVATE KEY",
-		Bytes: []byte("marker fixture bytes"),
+		Bytes: decodePEMBodyLine(t, syntheticPEMEntropyBodyLine(t)),
 	})
-	artifact := writeSecretTestFile(t, root, "marker.pem", pemBytes, "text/plain")
-
-	finding := findSecretTestFinding(t, scanSecretTestFiles(t, root, artifact), "RG-SEC-010", artifact.Path)
-	header := strings.SplitN(string(pemBytes), "\n", 2)[0]
-	matchedHeader := strings.TrimSuffix(header, "-----")
-	if finding.Evidence != redactSecret(matchedHeader) {
-		t.Error("private-key marker evidence changed")
+	escapedPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: []byte("escaped PEM fixture body!"),
+	})
+	escapedJSON, err := json.Marshal(map[string]string{"key": string(escapedPEM)})
+	if err != nil {
+		t.Fatalf("marshalling escaped PEM fixture: %v", err)
+	}
+	fixtures := []struct {
+		artifact model.Artifact
+		pemBytes []byte
+	}{
+		{artifact: writeSecretTestFile(t, root, "entropy.pem", entropyPEM, "text/plain"), pemBytes: entropyPEM},
+		{artifact: writeSecretTestFile(t, root, "escaped.json", escapedJSON, "application/json"), pemBytes: escapedPEM},
+	}
+	artifacts := []model.Artifact{fixtures[0].artifact, fixtures[1].artifact}
+	findings := scanSecretTestFiles(t, root, artifacts...)
+	for _, fixture := range fixtures {
+		finding := findSecretTestFinding(t, findings, "RG-SEC-010", fixture.artifact.Path)
+		header := strings.SplitN(string(fixture.pemBytes), "\n", 2)[0]
+		matchedHeader := strings.TrimSuffix(header, "-----")
+		if finding.Evidence != redactSecret(matchedHeader) {
+			t.Errorf("private-key marker evidence changed for %s", fixture.artifact.Path)
+		}
 	}
 }
 
