@@ -2,16 +2,17 @@ package config
 
 // Config is the top-level structure for .releaseguard.yml.
 type Config struct {
-	Version   int            `mapstructure:"version"   yaml:"version"`
-	Project   ProjectConfig  `mapstructure:"project"   yaml:"project"`
-	Inputs    []InputConfig  `mapstructure:"inputs"    yaml:"inputs"`
-	SBOM      SBOMConfig     `mapstructure:"sbom"      yaml:"sbom"`
-	Scanning  ScanConfig     `mapstructure:"scanning"  yaml:"scanning"`
-	Transforms TransformConfig `mapstructure:"transforms" yaml:"transforms"`
-	Obfuscation ObfuscationConfig `mapstructure:"obfuscation" yaml:"obfuscation"`
-	DRM       DRMConfig      `mapstructure:"drm"       yaml:"drm"`
-	Signing   SigningConfig  `mapstructure:"signing"   yaml:"signing"`
-	Attestations AttestConfig `mapstructure:"attestations" yaml:"attestations"`
+	Version      int                `mapstructure:"version"   yaml:"version"`
+	Project      ProjectConfig      `mapstructure:"project"   yaml:"project"`
+	Inputs       []InputConfig      `mapstructure:"inputs"    yaml:"inputs"`
+	SBOM         SBOMConfig         `mapstructure:"sbom"      yaml:"sbom"`
+	CBOM         CBOMConfig         `mapstructure:"cbom"      yaml:"cbom"`
+	Scanning     ScanConfig         `mapstructure:"scanning"  yaml:"scanning"`
+	Transforms   TransformConfig    `mapstructure:"transforms" yaml:"transforms"`
+	Obfuscation  ObfuscationConfig  `mapstructure:"obfuscation" yaml:"obfuscation"`
+	DRM          DRMConfig          `mapstructure:"drm"       yaml:"drm"`
+	Signing      SigningConfig      `mapstructure:"signing"   yaml:"signing"`
+	Attestations AttestConfig       `mapstructure:"attestations" yaml:"attestations"`
 	Policy       PolicyConfig       `mapstructure:"policy"       yaml:"policy"`
 	Integrations IntegrationsConfig `mapstructure:"integrations" yaml:"integrations"`
 	Packaging    PackagingConfig    `mapstructure:"packaging"    yaml:"packaging"`
@@ -29,12 +30,30 @@ type InputConfig struct {
 }
 
 type SBOMConfig struct {
-	Enabled          bool     `mapstructure:"enabled"             yaml:"enabled"`
-	Ecosystems       []string `mapstructure:"ecosystems"          yaml:"ecosystems"`
-	Formats          []string `mapstructure:"formats"             yaml:"formats"`
-	EnrichCVE        bool     `mapstructure:"enrich_cve"          yaml:"enrich_cve"`
-	FailOnCVSSAbove  float64  `mapstructure:"fail_on_cvss_above"  yaml:"fail_on_cvss_above"`
-	AllowedLicenses  []string `mapstructure:"allowed_licenses"    yaml:"allowed_licenses"`
+	Enabled         bool     `mapstructure:"enabled"             yaml:"enabled"`
+	Ecosystems      []string `mapstructure:"ecosystems"          yaml:"ecosystems"`
+	Formats         []string `mapstructure:"formats"             yaml:"formats"`
+	EnrichCVE       bool     `mapstructure:"enrich_cve"          yaml:"enrich_cve"`
+	FailOnCVSSAbove float64  `mapstructure:"fail_on_cvss_above"  yaml:"fail_on_cvss_above"`
+	AllowedLicenses []string `mapstructure:"allowed_licenses"    yaml:"allowed_licenses"`
+}
+
+type CBOMConfig struct {
+	Enabled       bool           `mapstructure:"enabled"          yaml:"enabled"`
+	Output        string         `mapstructure:"output"           yaml:"output"`
+	MaxFileSizeMB int            `mapstructure:"max_file_size_mb" yaml:"max_file_size_mb"`
+	Severities    CBOMSeverities `mapstructure:"severities"       yaml:"severities"`
+}
+
+type CBOMSeverities struct {
+	PostQuantum                  string `mapstructure:"post_quantum"                    yaml:"post_quantum"`
+	Hybrid                       string `mapstructure:"hybrid"                         yaml:"hybrid"`
+	ClassicalInterim             string `mapstructure:"classical_interim"              yaml:"classical_interim"`
+	ClassicalPrioritySignature   string `mapstructure:"classical_priority_signature"   yaml:"classical_priority_signature"`
+	ClassicalPriorityKeyExchange string `mapstructure:"classical_priority_key_exchange" yaml:"classical_priority_key_exchange"`
+	Deprecated                   string `mapstructure:"deprecated"                     yaml:"deprecated"`
+	CABundle                     string `mapstructure:"ca_bundle"                      yaml:"ca_bundle"`
+	Unclassified                 string `mapstructure:"unclassified"                  yaml:"unclassified"`
 }
 
 type ScanConfig struct {
@@ -52,10 +71,10 @@ type SecretsConfig struct {
 }
 
 type MetadataConfig struct {
-	Enabled             bool `mapstructure:"enabled"               yaml:"enabled"`
-	FailOnSourceMaps    bool `mapstructure:"fail_on_source_maps"   yaml:"fail_on_source_maps"`
-	FailOnInternalURLs  bool `mapstructure:"fail_on_internal_urls" yaml:"fail_on_internal_urls"`
-	FailOnBuildPaths    bool `mapstructure:"fail_on_build_paths"   yaml:"fail_on_build_paths"`
+	Enabled            bool `mapstructure:"enabled"               yaml:"enabled"`
+	FailOnSourceMaps   bool `mapstructure:"fail_on_source_maps"   yaml:"fail_on_source_maps"`
+	FailOnInternalURLs bool `mapstructure:"fail_on_internal_urls" yaml:"fail_on_internal_urls"`
+	FailOnBuildPaths   bool `mapstructure:"fail_on_build_paths"   yaml:"fail_on_build_paths"`
 }
 
 type UnexpectedConfig struct {
@@ -93,9 +112,9 @@ type ObfuscationTargets struct {
 }
 
 type JSObfuscation struct {
-	StringEncrypt       bool `mapstructure:"string_encrypt"        yaml:"string_encrypt"`
-	PropertyMangle      bool `mapstructure:"property_mangle"       yaml:"property_mangle"`
-	ControlFlowFlatten  bool `mapstructure:"control_flow_flatten"  yaml:"control_flow_flatten"`
+	StringEncrypt      bool `mapstructure:"string_encrypt"        yaml:"string_encrypt"`
+	PropertyMangle     bool `mapstructure:"property_mangle"       yaml:"property_mangle"`
+	ControlFlowFlatten bool `mapstructure:"control_flow_flatten"  yaml:"control_flow_flatten"`
 }
 
 type GoObfuscation struct {
@@ -105,8 +124,8 @@ type GoObfuscation struct {
 }
 
 type PythonObfuscation struct {
-	StripSource  bool `mapstructure:"strip_source"  yaml:"strip_source"`
-	UsePyArmor   bool `mapstructure:"use_pyarmor"   yaml:"use_pyarmor"`
+	StripSource bool `mapstructure:"strip_source"  yaml:"strip_source"`
+	UsePyArmor  bool `mapstructure:"use_pyarmor"   yaml:"use_pyarmor"`
 }
 
 type JVMObfuscation struct {

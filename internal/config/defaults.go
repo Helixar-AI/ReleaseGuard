@@ -19,6 +19,21 @@ func DefaultConfig() *Config {
 			FailOnCVSSAbove: 9.0,
 			AllowedLicenses: []string{"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"},
 		},
+		CBOM: CBOMConfig{
+			Enabled:       false,
+			Output:        "",
+			MaxFileSizeMB: 16,
+			Severities: CBOMSeverities{
+				PostQuantum:                  "pass",
+				Hybrid:                       "pass",
+				ClassicalInterim:             "low",
+				ClassicalPrioritySignature:   "medium",
+				ClassicalPriorityKeyExchange: "high",
+				Deprecated:                   "high",
+				CABundle:                     "info",
+				Unclassified:                 "info",
+			},
+		},
 		Scanning: ScanConfig{
 			Secrets: SecretsConfig{Enabled: true},
 			Metadata: MetadataConfig{
