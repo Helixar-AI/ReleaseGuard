@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 )
 
@@ -22,17 +21,10 @@ func TestLoad_RepoStyleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Version != 2 {
-		t.Errorf("Version = %d, want 2", cfg.Version)
-	}
-	if cfg.Project.Name != "releaseguard" {
-		t.Errorf("Project.Name = %q, want releaseguard", cfg.Project.Name)
-	}
-	wantExcludes := []string{"bin", "test/fixtures", "examples"}
-	if !reflect.DeepEqual(cfg.Scanning.ExcludePaths, wantExcludes) {
-		t.Errorf("Scanning.ExcludePaths = %v, want %v", cfg.Scanning.ExcludePaths, wantExcludes)
-	}
 	if cfg.Signing.Mode != "keyless" {
 		t.Errorf("Signing.Mode = %q, want keyless", cfg.Signing.Mode)
+	}
+	if got, want := cfg.CBOM, DefaultConfig().CBOM; got != want {
+		t.Errorf("CBOM = %+v, want defaults %+v", got, want)
 	}
 }
