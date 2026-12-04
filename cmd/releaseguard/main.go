@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Helixar-AI/ReleaseGuard/internal/app"
+	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
 var (
@@ -24,6 +25,7 @@ func main() {
 }
 
 func newRootCmd() *cobra.Command {
+	app.Version = version
 	root := &cobra.Command{
 		Use:   "releaseguard",
 		Short: "The artifact policy engine for dist/ and release/ outputs",
@@ -92,11 +94,33 @@ func newCheckCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, _ := cmd.Flags().GetString("format")
 			out, _ := cmd.Flags().GetString("out")
-			return app.Check(args[0], format, out, cfgFile)
+			cbomOut, _ := cmd.Flags().GetString("cbom-out")
+			cbomEnabled, _ := cmd.Flags().GetBool("cbom")
+			var cbomFlag *bool
+			if cmd.Flags().Changed("cbom") {
+				cbomFlag = &cbomEnabled
+			}
+			outcome, err := app.Check(app.CheckOptions{
+				Path:       args[0],
+				Format:     format,
+				Out:        out,
+				ConfigPath: cfgFile,
+				CBOM:       cbomFlag,
+				CBOMOut:    cbomOut,
+			})
+			if err != nil {
+				return err
+			}
+			if outcome.Policy == model.OutcomeFail {
+				os.Exit(1)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().String("format", "cli", "output format: cli, json, sarif, markdown, html")
 	cmd.Flags().String("out", "", "write output to file instead of stdout")
+	cmd.Flags().Bool("cbom", false, "write a cryptographic bill of materials")
+	cmd.Flags().String("cbom-out", "", "CBOM output path (default: cbom.output, else <output.directory>/cbom.cdx.json)")
 	return cmd
 }
 
@@ -125,12 +149,28 @@ func newSBOMCmd() *cobra.Command {
 			format, _ := cmd.Flags().GetString("format")
 			out, _ := cmd.Flags().GetString("out")
 			enrichCVE, _ := cmd.Flags().GetBool("enrich-cve")
-			return app.SBOM(args[0], format, out, cfgFile, enrichCVE)
+			cbomOut, _ := cmd.Flags().GetString("cbom-out")
+			cbomEnabled, _ := cmd.Flags().GetBool("cbom")
+			var cbomFlag *bool
+			if cmd.Flags().Changed("cbom") {
+				cbomFlag = &cbomEnabled
+			}
+			return app.SBOM(app.SBOMOptions{
+				Path:       args[0],
+				Format:     format,
+				Out:        out,
+				ConfigPath: cfgFile,
+				EnrichCVE:  enrichCVE,
+				CBOM:       cbomFlag,
+				CBOMOut:    cbomOut,
+			})
 		},
 	}
-	cmd.Flags().String("format", "cyclonedx", "output format: cyclonedx, spdx")
-	cmd.Flags().String("out", "", "write SBOM to file (default: .releaseguard/sbom.cdx.json)")
+	cmd.Flags().String("format", "cyclonedx", "output format: cyclonedx, spdx, releaseguard-json")
+	cmd.Flags().String("out", "", "write SBOM to file (default depends on format)")
 	cmd.Flags().Bool("enrich-cve", false, "enrich SBOM with VEX data from OSV.dev")
+	cmd.Flags().Bool("cbom", false, "also write a cryptographic bill of materials")
+	cmd.Flags().String("cbom-out", "", "CBOM output path (default: cbom.output, else <output.directory>/cbom.cdx.json)")
 	return cmd
 }
 

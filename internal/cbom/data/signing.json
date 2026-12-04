@@ -1,0 +1,27 @@
+{
+  "signing": [
+    {
+      "mode": "keyless",
+      "produces_signature": false,
+      "schemes": [
+        {
+          "algorithm": "ecdsa-sha2-256-nistp256",
+          "hash": "SHA-256",
+          "role": "signature",
+          "source": "https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md https://docs.sigstore.dev/about/faq/",
+          "confirmed_on": "2026-12-04"
+        }
+      ],
+      "note_template": "Signing mode: keyless. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The scheme the mode specifies is {algorithm} with {hash}, a classical, quantum-vulnerable algorithm.",
+      "source": "https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md https://docs.sigstore.dev/about/faq/",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "mode": "local",
+      "produces_signature": false,
+      "schemes": [],
+      "note_template": "Signing mode: local. Configured: {configured}. This version of ReleaseGuard does not produce a signature. The algorithm depends on the key supplied and is not determined.",
+      "basis": "policy"
+    }
+  ]
+}

@@ -8,6 +8,21 @@ import (
 	"strings"
 )
 
+// IsText determines which MIME types scanners read as text. Classify uses a
+// separate rule for its binary tag; application/x-sh is text here but tagged binary.
+func IsText(mime string) bool {
+	if strings.HasPrefix(mime, "text/") {
+		return true
+	}
+	textTypes := []string{"application/json", "application/xml", "application/javascript", "application/x-sh"}
+	for _, t := range textTypes {
+		if strings.HasPrefix(mime, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // DetectMIME returns the MIME type for the file at path using magic bytes.
 func DetectMIME(path string) string {
 	f, err := os.Open(path)

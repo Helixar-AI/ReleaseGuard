@@ -82,7 +82,10 @@ releaseguard harden ./dist
 
 ### SBOM Generation
 - **All major ecosystems**: Node.js, Python, Go, Rust, Java, .NET, Ruby, PHP, Container, System packages
-- **Formats**: CycloneDX (JSON + XML), SPDX (JSON + tag-value)
+- **Default format**: CycloneDX 1.6 JSON, written to `sbom.cdx.json`
+- **SPDX option**: `--format spdx` remains accepted, but currently writes ReleaseGuard's internal JSON shape and warns that it is not a conformant SPDX document
+- **Legacy format**: `--format releaseguard-json` writes the previous internal JSON shape and remains available for compatibility
+- The CycloneDX `sbom.cdx.json` shape changed: it omits the old `format`, `generated_at`, `input_path`, and `total` keys, uses CycloneDX license and hash structures, and merges duplicate purls. Use `--format releaseguard-json` to retain the old keys.
 - VEX enrichment via OSV.dev
 
 ### Hardening Transforms
@@ -157,6 +160,7 @@ Renders as: [\![ReleaseGuard](https://img.shields.io/badge/releaseguard-passing-
 - uses: Helixar-AI/ReleaseGuard@<SHA>  # vX.Y.Z
   with:
     path: ./dist
+    cbom: true
     sbom: true
     fix: true
     sign: keyless
@@ -167,16 +171,135 @@ Renders as: [\![ReleaseGuard](https://img.shields.io/badge/releaseguard-passing-
 
 | Command | Key flags |
 |---|---|
-| `releaseguard check <path>` | `--format <cli\|json\|sarif\|markdown\|html>`, `--out <file>`, `--config <file>` |
-| `releaseguard sbom <path>` | `--format <cyclonedx\|spdx>`, `--out <file>`, `--enrich-cve` |
+| `releaseguard check <path>` | `--format <cli\|json\|sarif\|markdown\|html>`, `--out <file>`, `--config <file>`, `--cbom`, `--cbom-out <file>` |
+| `releaseguard sbom <path>` | `--format <cyclonedx\|spdx\|releaseguard-json>`, `--out <file>`, `--enrich-cve`, `--cbom`, `--cbom-out <file>` |
 | `releaseguard fix <path>` | `--dry-run` |
 | `releaseguard obfuscate <path>` | `--level <none\|light\|medium\|aggressive>` |
 | `releaseguard sign <artifact>` | `--mode <keyless\|local>`, `--key <file>` |
 
 > **Note:** `--fail-on` is **not** a CLI flag. Severity gating (which findings
-> fail the build) is configured in `.releaseguard.yml` under `policy.fail-on`.
+> fail the build) is configured in `.releaseguard.yml` under `policy.fail_on`.
 > The `fail-on` input on the GitHub Action is documentation-only and does not
 > pass any flag to the CLI.
+
+## Cryptographic bill of materials
+
+ReleaseGuard can inventory cryptographic assets and write a CycloneDX 1.6 JSON CBOM. This feature is opt-in. Use `--cbom` for one command or set `cbom.enabled: true` in `.releaseguard.yml`.
+
+```bash
+releaseguard check ./dist --cbom
+releaseguard sbom . --cbom
+releaseguard check ./dist --cbom --cbom-out ./reports/crypto.cdx.json
+```
+
+`check --cbom` writes the CBOM and adds crypto findings before policy evaluation. `sbom --cbom` also writes the CBOM, but does not evaluate policy. Run `releaseguard sbom . --cbom` at the project root to improve library coverage from root lockfiles and Go build information.
+
+| Command | Flag | Default and behavior |
+|---|---|---|
+| `releaseguard check <path>` or `releaseguard sbom <path>` | `--cbom` | Defaults to `false`. If the flag is not set, `cbom.enabled` controls whether the inventory runs. Explicit `--cbom=false` disables it even when config enables it. |
+| `releaseguard check <path>` or `releaseguard sbom <path>` | `--cbom-out <file>` | The flag path takes precedence, then `cbom.output`, then `<output.directory>/cbom.cdx.json`. |
+
+With the default `output.directory` of `./.releaseguard` and no `cbom.output`, the CBOM is written to `./.releaseguard/cbom.cdx.json`. The CycloneDX SBOM defaults to `./.releaseguard/sbom.cdx.json`. The previous ReleaseGuard JSON shape is written to `sbom.releaseguard.json` with `--format releaseguard-json`; `--format spdx` writes `sbom.spdx.json` in that same internal JSON shape and emits a warning.
+
+`check` exits with code 1 for a policy failure or command error, and code 0 for a pass or warning. `sbom --cbom` does not evaluate crypto findings against policy. It exits with code 0 on success and code 1 when generation returns an error.
+
+### Configuration and findings
+
+The CBOM defaults are shown below. `cbom.output` is empty by default, so `output.directory` supplies the output location. Allowed severity values are `pass`, `info`, `low`, `medium`, `high`, and `critical`.
+
+```yaml
+cbom:
+  enabled: false
+  output: ""
+  max_file_size_mb: 16
+  severities:
+    post_quantum: pass
+    hybrid: pass
+    classical_interim: low
+    classical_priority_signature: medium
+    classical_priority_key_exchange: high
+    deprecated: high
+    ca_bundle: info
+    unclassified: info
+
+output:
+  directory: ./.releaseguard
+```
+
+| Classification or rule | Default severity | Detection note |
+|---|---|---|
+| `post-quantum` | `pass` | - |
+| `hybrid` | `pass` | - |
+| `classical-interim` | `low` | - |
+| `classical-priority`, signature or undetermined usage | `medium` | - |
+| `classical-priority`, key-exchange usage | `high` | - |
+| `deprecated` | `high` | - |
+| `certificate-bundle` | `info` | - |
+| `unclassified` | `info` | - |
+| `RG-CRYPTO-033`, deprecated TLS protocol below version 1.2 | `high` | Detection not implemented in this version. |
+| `RG-CRYPTO-034`, deprecated JWT `alg` `none` | `critical` (intended default) | Detection not implemented in this version. |
+
+A certificate bundle with deprecated members uses the configured `deprecated` severity.
+
+`pass` suppresses a crypto finding. Algorithm, library, and signing-scheme components do not produce crypto findings. The algorithm catalogue also contains entries marked as not implemented; the parser does not identify these groups:
+
+| Detection group | Class | Status |
+|---|---|---|
+| The `SLH-DSA` algorithm record | `post-quantum` | Detection not implemented in this version. |
+| Hybrid TLS key exchanges using P-256 with ML-KEM-768, Curve25519 with ML-KEM-768, and P-384 with ML-KEM-1024 | `hybrid` | Detection not implemented in this version. Protocol negotiation is outside the inventory parser. |
+| The hybrid SSH key exchange and X-Wing keys | `hybrid` | Detection not implemented in this version. The parser does not identify this SSH key exchange or X-Wing keys. |
+
+Crypto findings include a rule ID. Rule versions are carried by crypto findings only. The default `policy.fail_on` list fails `critical` and `high` findings and findings in the `secret` category. A `policy.fail_on` list in the config file is merged with the default list by position: each entry is combined with the default entry at the same index, and the list is cut to the length given. An entry that sets only `category` therefore also keeps that position's default `severity`. Write every gate in full, as in the example below. A `category: crypto` gate fails on every crypto finding regardless of severity, including `info` findings such as CA bundles and unclassified material. For example, this keeps all defaults and adds the crypto category gate:
+
+```yaml
+policy:
+  fail_on:
+    - severity: critical
+    - severity: high
+    - category: secret
+    - category: crypto
+```
+
+Because a category gate also fails on `info` findings, prefer severity gates with `cbom.severities` overrides for more selective crypto gating. Setting a severity to `pass` suppresses findings for that classification. Crypto findings are excluded from GitHub issue creation.
+
+The CBOM includes certificate subject and issuer names. Review them before sharing the output. Private key bytes are not included in the CBOM; key references use fingerprints. The `signing.mode` config value defaults to `keyless` and must be `keyless` or `local`; another value causes config loading to fail.
+
+### Scope and limits
+
+Checked: X.509 certificates, private and public keys and Diffie-Hellman parameters in PEM form inside text files, including PEM text stored with escaped line breaks inside JSON strings; certificates and keys in DER form in files with the extensions `.der`, `.cer`, `.crt`, `.key`, `.p8` and `.pk8`; packages in dependency lockfiles at the scan root that match the crypto library catalogue; Go build information in Go binaries.
+
+Recorded, not parsed: encrypted private keys; OpenSSH private key containers; OpenPGP blocks; PKCS#12 and Java keystore files. These are listed with the algorithm not determined.
+
+Not checked: the contents of archives; TLS and other protocol configuration; JSON Web Tokens; cryptography compiled into binaries other than Go build information; algorithms negotiated at run time; source code; files over the configured size limit and files in excluded paths.
+
+Lockfiles are often absent from a build output directory, in which case no library entries are listed. A `go.sum` file lists every module version in the module graph, including versions that were not built; Go build information is used in its place when a Go binary is present.
+
+This inventory does not prove that a listed algorithm is used, that an unlisted algorithm is absent, or that any key or certificate is valid or trusted. A library entry states what the library version implements, not what the release calls. Classical public-key algorithms listed here are quantum-vulnerable and published guidance sets transition dates; the output records the source and status of that guidance. The catalogue version is 1.0.0, and output records the Go standard library runtime version used for parsing.
+
+Known limits:
+
+- Secret-scan redaction does not cover PEM blocks over 500 lines in narrow-wrapped layout, lowercase PEM labels, or `.ppk` files.
+- Go builds using `GOEXPERIMENT` are rated by toolchain version only.
+- When the same CA bundle is found in several files, the grouped asset records one file digest.
+- `.p12`, `.pfx`, and `.jks` files are listed as unclassified without being read.
+
+### Deterministic output
+
+For repeated runs with the same input path, input contents and modification times, the same ReleaseGuard binary, command arguments and `SOURCE_DATE_EPOCH` produce the same bytes for outputs marked `Yes` in the table. The CBOM, CycloneDX SBOM and SARIF report do not depend on file modification times or on the absolute location of the input directory. The CLI, Markdown, HTML and JSON reports print the scanned path, and the JSON report also records modification times. Without `SOURCE_DATE_EPOCH`, CycloneDX documents omit the timestamp and the JSON report carries three wall-clock values; the other report formats carry none.
+
+| Output | `SOURCE_DATE_EPOCH` unset | `SOURCE_DATE_EPOCH` set |
+|---|---|---|
+| `cbom.cdx.json` | Yes | Yes |
+| `sbom.cdx.json` | Yes | Yes |
+| SARIF report | Yes | Yes |
+| CLI report | Yes | Yes |
+| Markdown report | Yes | Yes |
+| HTML report | Yes | Yes |
+| `crypto` object in the JSON report | Yes | Yes |
+| Whole JSON report from `check --format json` | No, it has three wall-clock values | Yes |
+| `sbom.releaseguard.json` and `--format spdx` output | No, they retain generated time and component-order behavior | No, these previous formats are unchanged |
+
+When set, `SOURCE_DATE_EPOCH` must be a non-negative integer whose timestamp year is at most 9999. It supplies `timestamp`, `manifest.generated_at`, and `policy_result.timestamp` in the `check` result and the CycloneDX `metadata.timestamp`. A non-integer, negative, or out-of-range value, including one that produces a year above 9999, makes `check` exit with code 1 before scanning; CycloneDX output also exits with code 1 for an invalid or out-of-range value. When unset, `check` timestamps use wall-clock time and CycloneDX output omits its timestamp.
 
 ---
 

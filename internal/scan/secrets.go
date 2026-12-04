@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Helixar-AI/ReleaseGuard/internal/collect"
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
@@ -234,7 +235,7 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 		}
 
 		// Skip binary files for content scanning
-		if isBinaryMIME(a.MIME) {
+		if !collect.IsText(a.MIME) {
 			continue
 		}
 
@@ -245,17 +246,27 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 		}
 
 		scanner := bufio.NewScanner(f)
+		tracker := pemTracker{}
 		lineNum := 0
 		for scanner.Scan() {
 			lineNum++
 			line := scanner.Text()
+			insidePEM := tracker.line(line)
 
 			// Pattern-based detection
 			for _, p := range secretPatterns {
 				if p.filenameOnly {
 					continue
 				}
-				if match := p.pattern.FindString(line); match != "" {
+				if matchRange := p.pattern.FindStringIndex(line); matchRange != nil {
+					match := line[matchRange[0]:matchRange[1]]
+					evidence := redactSecret(match)
+					for _, region := range insidePEM {
+						if matchRange[0] < region[1] && region[0] < matchRange[1] {
+							evidence = pemRedaction
+							break
+						}
+					}
 					findings = append(findings, model.Finding{
 						ID:             p.id,
 						Category:       model.CategorySecret,
@@ -263,7 +274,7 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 						Path:           a.Path,
 						Line:           lineNum,
 						Message:        fmt.Sprintf("%s detected", p.name),
-						Evidence:       redactSecret(match),
+						Evidence:       evidence,
 						Autofixable:    false,
 						RecommendedFix: "Remove secret before build. Use environment variable injection at runtime.",
 					})
@@ -273,6 +284,10 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 			// Entropy-based detection: flag high-entropy tokens adjacent to credential keywords
 			if lineHasSecretContext(line) {
 				for _, tok := range extractHighEntropyTokens(line) {
+					evidence := redactSecret(tok)
+					if len(insidePEM) > 0 {
+						evidence = pemRedaction
+					}
 					findings = append(findings, model.Finding{
 						ID:             "RG-SEC-099",
 						Category:       model.CategorySecret,
@@ -280,7 +295,7 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 						Path:           a.Path,
 						Line:           lineNum,
 						Message:        "High-entropy string near credential keyword",
-						Evidence:       redactSecret(tok),
+						Evidence:       evidence,
 						Autofixable:    false,
 						RecommendedFix: "Verify this is not a hardcoded secret. Use a secrets manager instead.",
 					})
@@ -291,19 +306,6 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 	}
 
 	return findings, nil
-}
-
-func isBinaryMIME(mime string) bool {
-	if strings.HasPrefix(mime, "text/") {
-		return false
-	}
-	textTypes := []string{"application/json", "application/xml", "application/javascript", "application/x-sh"}
-	for _, t := range textTypes {
-		if strings.HasPrefix(mime, t) {
-			return false
-		}
-	}
-	return true
 }
 
 func redactSecret(s string) string {

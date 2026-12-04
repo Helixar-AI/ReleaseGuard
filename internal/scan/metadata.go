@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Helixar-AI/ReleaseGuard/internal/collect"
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
@@ -61,7 +62,7 @@ func (s *MetadataScanner) Scan(root string, artifacts []model.Artifact, cfg *con
 		}
 
 		// Scan text files for internal URLs and build paths
-		if isBinaryMIME(a.MIME) {
+		if !collect.IsText(a.MIME) {
 			continue
 		}
 

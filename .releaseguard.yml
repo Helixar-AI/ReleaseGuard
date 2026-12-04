@@ -21,6 +21,7 @@ scanning:
     - bin
     - test/fixtures
     - examples
+    - go.sum # Module integrity checksums are not credentials.
   secrets:
     enabled: true
   metadata:

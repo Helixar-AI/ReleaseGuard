@@ -1,0 +1,30 @@
+{
+  "source": "NIST IR 8547",
+  "source_status": "final",
+  "source_date": "2026-10-27",
+  "source_url": "https://csrc.nist.gov/pubs/ir/8547/final",
+  "confirmed_on": "2026-12-04",
+  "applies_to_classes": ["classical-interim", "classical-priority", "deprecated"],
+  "bands": [
+    {
+      "id": "112",
+      "min_bits": 112,
+      "max_bits": 127,
+      "usage": "any",
+      "deprecated_after": 2030,
+      "disallowed_after": 2035,
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    },
+    {
+      "id": "128-and-above",
+      "min_bits": 128,
+      "max_bits": 0,
+      "usage": "any",
+      "deprecated_after": 2030,
+      "disallowed_after": 2035,
+      "source": "https://csrc.nist.gov/pubs/ir/8547/final",
+      "confirmed_on": "2026-12-04"
+    }
+  ]
+}

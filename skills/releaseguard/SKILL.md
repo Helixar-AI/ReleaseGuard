@@ -68,6 +68,7 @@ Scan an artifact path and evaluate the release policy. **No external network cal
 
 ```bash
 releaseguard check <path>
+releaseguard check <path> --cbom
 releaseguard check <path> --format json
 releaseguard check <path> --format sarif --out results.sarif
 releaseguard check <path> --format markdown --out report.md
@@ -75,6 +76,7 @@ releaseguard check <path> --format markdown --out report.md
 
 - Default format: `cli` (human-readable)
 - Other formats: `json`, `sarif`, `markdown`, `html`
+- `--cbom` writes a cryptographic bill of materials and adds crypto findings before policy evaluation
 - Exit code 0 = PASS, non-zero = FAIL
 
 ---
@@ -100,11 +102,13 @@ Generate a Software Bill of Materials.
 
 ```bash
 releaseguard sbom <path>                     # no network calls
+releaseguard sbom <path> --cbom              # also writes a cryptographic bill of materials
 releaseguard sbom <path> --format spdx
 releaseguard sbom <path> --enrich-cve        # fetches CVE data from OSV.dev (read-only)
 ```
 
 - Default format: `cyclonedx`
+- `--cbom` also writes a cryptographic bill of materials; this command does not evaluate policy
 - `--enrich-cve` makes read-only requests to OSV.dev; no credentials required
 
 ---

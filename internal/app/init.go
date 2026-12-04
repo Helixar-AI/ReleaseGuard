@@ -30,6 +30,9 @@ sbom:
     - BSD-3-Clause
     - ISC
 
+cbom:
+  enabled: false
+
 scanning:
   secrets:
     enabled: true

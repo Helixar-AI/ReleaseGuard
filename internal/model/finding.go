@@ -12,6 +12,7 @@ const (
 // Category identifiers for findings.
 const (
 	CategorySecret     = "secret"
+	CategoryCrypto     = "crypto"
 	CategoryMetadata   = "metadata"
 	CategoryUnexpected = "unexpected"
 	CategoryPolicy     = "policy"
@@ -30,4 +31,5 @@ type Finding struct {
 	Autofixable    bool   `json:"autofixable"`
 	RecommendedFix string `json:"recommended_fix,omitempty"`
 	RuleID         string `json:"rule_id,omitempty"`
+	RuleVersion    int    `json:"rule_version,omitempty"`
 }
