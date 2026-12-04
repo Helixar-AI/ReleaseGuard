@@ -30,12 +30,13 @@ type PolicyResult struct {
 
 // ScanResult is the top-level result of a full check run.
 type ScanResult struct {
-	Version        string        `json:"version"`
-	InputPath      string        `json:"input_path"`
-	Manifest       *Manifest     `json:"manifest"`
-	Findings       []Finding     `json:"findings"`
-	Transforms     []Transform   `json:"transforms,omitempty"`
-	PolicyResult   *PolicyResult `json:"policy_result"`
-	EvidenceDir    string        `json:"evidence_dir"`
-	Timestamp      string        `json:"timestamp"`
+	Version      string           `json:"version"`
+	InputPath    string           `json:"input_path"`
+	Manifest     *Manifest        `json:"manifest"`
+	Findings     []Finding        `json:"findings"`
+	Transforms   []Transform      `json:"transforms,omitempty"`
+	PolicyResult *PolicyResult    `json:"policy_result"`
+	EvidenceDir  string           `json:"evidence_dir"`
+	Timestamp    string           `json:"timestamp"`
+	Crypto       *CryptoInventory `json:"crypto,omitempty"`
 }
