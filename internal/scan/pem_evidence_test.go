@@ -2,6 +2,7 @@ package scan
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -11,6 +12,72 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
+
+const testPEMRedaction = "[redacted: PEM block content]"
+
+func TestSecrets_EntropyEvidenceOnPEMBodyLineIsFixed(t *testing.T) {
+	root := t.TempDir()
+	bodyLine := syntheticPEMEntropyBodyLine(t)
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: decodePEMBodyLine(t, bodyLine),
+	})
+	if !strings.Contains(string(pemBytes), "\n"+bodyLine+"\n") {
+		t.Fatal("PEM fixture did not preserve its entropy body line")
+	}
+	if !lineHasSecretContext(bodyLine) || !isHighEntropyToken(bodyLine) {
+		t.Fatal("PEM fixture body line does not meet entropy scanner conditions")
+	}
+	artifact := writeSecretTestFile(t, root, "entropy.pem", pemBytes, "text/plain")
+	finding := findSecretTestFinding(t, scanSecretTestFiles(t, root, artifact), "RG-SEC-099", artifact.Path)
+	bodyFragmentLeak := strings.Contains(finding.Evidence, bodyLine[:4]) ||
+		strings.Contains(finding.Evidence, bodyLine[len(bodyLine)-4:])
+	if finding.Evidence != testPEMRedaction {
+		t.Errorf("evidence uses PEM redaction: %t; body-fragment leak: %t", finding.Evidence == testPEMRedaction, bodyFragmentLeak)
+	}
+}
+
+func TestSecrets_EntropyEvidenceOnEscapedPEMIsFixed(t *testing.T) {
+	root := t.TempDir()
+	blockBytes := []byte("escaped PEM fixture body!")
+	if len(blockBytes)%3 == 0 {
+		t.Fatal("escaped PEM fixture must produce base64 padding")
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: blockBytes})
+	bodyLines := pemBodyLines(t, pemBytes)
+	if len(bodyLines) != 1 || !strings.HasSuffix(bodyLines[0], "=") {
+		t.Fatal("escaped PEM fixture does not end with base64 padding")
+	}
+	content, err := json.Marshal(map[string]string{"key": string(pemBytes)})
+	if err != nil {
+		t.Fatalf("marshalling escaped PEM fixture: %v", err)
+	}
+	artifact := writeSecretTestFile(t, root, "escaped.json", content, "application/json")
+	finding := findSecretTestFinding(t, scanSecretTestFiles(t, root, artifact), "RG-SEC-099", artifact.Path)
+	bodyChars := strings.TrimRight(bodyLines[0], "=")
+	bodyTailLeak := strings.Contains(finding.Evidence, bodyChars[len(bodyChars)-4:])
+	if finding.Evidence != testPEMRedaction {
+		t.Errorf("evidence uses PEM redaction: %t; body-tail leak: %t", finding.Evidence == testPEMRedaction, bodyTailLeak)
+	}
+}
+
+func TestSecrets_PatternEvidenceInsidePEMBodyIsFixed(t *testing.T) {
+	root := t.TempDir()
+	patternMatch := strings.Join([]string{"AKIA", strings.Repeat("A", 16)}, "")
+	bodyLine := patternMatch + strings.Repeat("C", 44)
+	blockBytes := decodePEMBodyLine(t, bodyLine)
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blockBytes})
+	if !strings.Contains(string(pemBytes), "\n"+bodyLine+"\n") {
+		t.Fatal("certificate fixture did not preserve its pattern body line")
+	}
+	artifact := writeSecretTestFile(t, root, "certificate.pem", pemBytes, "text/plain")
+	finding := findSecretTestFinding(t, scanSecretTestFiles(t, root, artifact), "RG-SEC-001", artifact.Path)
+	bodyFragmentLeak := strings.Contains(finding.Evidence, patternMatch[:4]) ||
+		strings.Contains(finding.Evidence, patternMatch[len(patternMatch)-4:])
+	if finding.Evidence != testPEMRedaction {
+		t.Errorf("evidence uses PEM redaction: %t; body-fragment leak: %t", finding.Evidence == testPEMRedaction, bodyFragmentLeak)
+	}
+}
 
 func TestSecrets_PrivateKeyMarkerEvidenceUnchanged(t *testing.T) {
 	root := t.TempDir()
@@ -88,4 +155,35 @@ func syntheticEntropyToken() string {
 		data[i] = byte(i*37 + 11)
 	}
 	return base64.RawStdEncoding.EncodeToString(data)
+}
+
+func syntheticPEMEntropyBodyLine(t *testing.T) string {
+	t.Helper()
+	data := make([]byte, 45)
+	for i := range data {
+		data[i] = byte(i*37 + 11)
+	}
+	line := "key" + base64.StdEncoding.EncodeToString(data) + "A"
+	if len(line) != 64 {
+		t.Fatal("entropy body fixture has an unexpected length")
+	}
+	return line
+}
+
+func decodePEMBodyLine(t *testing.T, line string) []byte {
+	t.Helper()
+	decoded, err := base64.StdEncoding.DecodeString(line)
+	if err != nil {
+		t.Fatalf("decoding PEM body fixture: %v", err)
+	}
+	return decoded
+}
+
+func pemBodyLines(t *testing.T, pemBytes []byte) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(string(pemBytes), "\n"), "\n")
+	if len(lines) < 3 {
+		t.Fatal("PEM fixture has no body lines")
+	}
+	return lines[1 : len(lines)-1]
 }
