@@ -8,6 +8,20 @@ import (
 	"strings"
 )
 
+// IsText reports whether a MIME type should be scanned as text.
+func IsText(mime string) bool {
+	if strings.HasPrefix(mime, "text/") {
+		return true
+	}
+	textTypes := []string{"application/json", "application/xml", "application/javascript", "application/x-sh"}
+	for _, t := range textTypes {
+		if strings.HasPrefix(mime, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // DetectMIME returns the MIME type for the file at path using magic bytes.
 func DetectMIME(path string) string {
 	f, err := os.Open(path)

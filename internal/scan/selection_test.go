@@ -10,29 +10,6 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
-func TestIsBinaryMIME_Table(t *testing.T) {
-	tests := []struct {
-		mime       string
-		wantBinary bool
-	}{
-		{mime: "text/plain; charset=utf-8", wantBinary: false},
-		{mime: "application/json", wantBinary: false},
-		{mime: "application/xml", wantBinary: false},
-		{mime: "application/javascript", wantBinary: false},
-		{mime: "application/x-sh", wantBinary: false},
-		{mime: "application/octet-stream", wantBinary: true},
-		{mime: "image/png", wantBinary: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.mime, func(t *testing.T) {
-			if got := isBinaryMIME(tt.mime); got != tt.wantBinary {
-				t.Errorf("isBinaryMIME(%q) = %t, want %t", tt.mime, got, tt.wantBinary)
-			}
-		})
-	}
-}
-
 func TestSecretsScanner_SelectsTextFilesOnly(t *testing.T) {
 	root := t.TempDir()
 	accessKey := "AKIA" + strings.Repeat("A", 16)

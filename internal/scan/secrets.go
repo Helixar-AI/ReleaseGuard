@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Helixar-AI/ReleaseGuard/internal/collect"
 	"github.com/Helixar-AI/ReleaseGuard/internal/config"
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
@@ -234,7 +235,7 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 		}
 
 		// Skip binary files for content scanning
-		if isBinaryMIME(a.MIME) {
+		if !collect.IsText(a.MIME) {
 			continue
 		}
 
@@ -291,19 +292,6 @@ func (s *SecretsScanner) Scan(root string, artifacts []model.Artifact, cfg *conf
 	}
 
 	return findings, nil
-}
-
-func isBinaryMIME(mime string) bool {
-	if strings.HasPrefix(mime, "text/") {
-		return false
-	}
-	textTypes := []string{"application/json", "application/xml", "application/javascript", "application/x-sh"}
-	for _, t := range textTypes {
-		if strings.HasPrefix(mime, t) {
-			return false
-		}
-	}
-	return true
 }
 
 func redactSecret(s string) string {
