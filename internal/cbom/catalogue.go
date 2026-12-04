@@ -14,6 +14,30 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
+const (
+	usageAny     model.CryptoUsage = "any"
+	severityPass                   = "pass"
+)
+
+const (
+	// AlgorithmFamilyRSA is the Catalogue family label for RSA descriptors.
+	AlgorithmFamilyRSA = "rsa"
+	// AlgorithmFamilyDSA is the Catalogue family label for DSA descriptors.
+	AlgorithmFamilyDSA = "dsa"
+	// AlgorithmFamilyDiffieHellman is the Catalogue family label for finite-field DH descriptors.
+	AlgorithmFamilyDiffieHellman = "diffie-hellman"
+	// AlgorithmFamilyECDSA is the Catalogue family label for elliptic-curve descriptors.
+	AlgorithmFamilyECDSA = "elliptic-curve"
+	// AlgorithmFamilyEd25519 is the Catalogue family label for Ed25519 descriptors.
+	AlgorithmFamilyEd25519 = "ed25519"
+	// AlgorithmFamilyEd448 is the Catalogue family label for Ed448 descriptors.
+	AlgorithmFamilyEd448 = "ed448"
+	// AlgorithmPrimitivePKE is the Catalogue primitive label for public-key encryption.
+	AlgorithmPrimitivePKE = "pke"
+	// AlgorithmPrimitiveKeyAgreement is the Catalogue primitive label for key-agreement algorithms.
+	AlgorithmPrimitiveKeyAgreement = "key-agree"
+)
+
 //go:embed data/*.json
 var catalogueData embed.FS
 
@@ -274,6 +298,9 @@ func newCatalogue(doc catalogueDocument, algorithms algorithmDocument, transitio
 			len(rule.Usage) == 0 || rule.SeverityKey == "" || rule.Title == "" {
 			return nil, fmt.Errorf("rule has incomplete identity or classification")
 		}
+		if rule.IntendedDefault != "" && !validCatalogueSeverity(rule.IntendedDefault) {
+			return nil, fmt.Errorf("rule %q has invalid intended severity %q", rule.ID, rule.IntendedDefault)
+		}
 		for _, kind := range rule.AppliesTo {
 			if !validCryptoAssetKind(kind) {
 				return nil, fmt.Errorf("rule %q has invalid asset kind %q", rule.ID, kind)
@@ -517,7 +544,16 @@ func validCryptoAssetKind(kind model.CryptoAssetKind) bool {
 func validCryptoUsage(usage model.CryptoUsage) bool {
 	switch usage {
 	case model.CryptoUsageSignature, model.CryptoUsageKeyExchange, model.CryptoUsageUndetermined,
-		model.CryptoUsageNotApplicable, model.CryptoUsage("any"):
+		model.CryptoUsageNotApplicable, usageAny:
+		return true
+	default:
+		return false
+	}
+}
+
+func validCatalogueSeverity(severity string) bool {
+	switch severity {
+	case severityPass, model.SeverityCritical, model.SeverityHigh, model.SeverityMedium, model.SeverityLow, model.SeverityInfo:
 		return true
 	default:
 		return false
@@ -526,8 +562,8 @@ func validCryptoUsage(usage model.CryptoUsage) bool {
 
 func validPrimitive(primitive string) bool {
 	switch primitive {
-	case "drbg", "mac", "block-cipher", "stream-cipher", "signature", "hash", "pke", "xof",
-		"kdf", "key-agree", "kem", "ae", "combiner", "other", "unknown":
+	case "drbg", "mac", "block-cipher", "stream-cipher", "signature", "hash", AlgorithmPrimitivePKE, "xof",
+		"kdf", AlgorithmPrimitiveKeyAgreement, "kem", "ae", "combiner", "other", "unknown":
 		return true
 	default:
 		return false
@@ -707,6 +743,30 @@ func (c *Catalogue) Rule(id string) (Rule, bool) {
 	return cloneRule(rule), ok
 }
 
+// Rules returns independent copies of the catalogue rules in rule-ID order.
+func (c *Catalogue) Rules() []Rule {
+	if c == nil {
+		return nil
+	}
+	rules := make([]Rule, 0, len(c.rules))
+	for _, rule := range c.rules {
+		rules = append(rules, cloneRule(rule))
+	}
+	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	return rules
+}
+
+// RulesForClass returns independent copies of rules with the requested class.
+func (c *Catalogue) RulesForClass(class model.CryptoClass) []Rule {
+	var rules []Rule
+	for _, rule := range c.Rules() {
+		if rule.Class == class {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
+
 // AlgorithmByOID returns the descriptor registered for a dotted object identifier.
 func (c *Catalogue) AlgorithmByOID(oid string) (model.AlgorithmDescriptor, bool) {
 	descriptor, ok := c.algorithmOIDs[strings.TrimSpace(oid)]
@@ -733,12 +793,12 @@ func (c *Catalogue) AlgorithmByName(name string) (model.AlgorithmDescriptor, boo
 
 // RSA returns an RSA descriptor classified by its key size band.
 func (c *Catalogue) RSA(bits int) model.AlgorithmDescriptor {
-	return c.sizedDescriptor("RSA", "rsa", "pke", "", bits, c.rsaSizeBands)
+	return c.sizedDescriptor("RSA", AlgorithmFamilyRSA, AlgorithmPrimitivePKE, "", bits, c.rsaSizeBands)
 }
 
 // DH returns a finite-field Diffie-Hellman descriptor classified by its key size band.
 func (c *Catalogue) DH(bits int) model.AlgorithmDescriptor {
-	return c.sizedDescriptor("DH", "diffie-hellman", "key-agree", "", bits, c.dhSizeBands)
+	return c.sizedDescriptor("DH", AlgorithmFamilyDiffieHellman, AlgorithmPrimitiveKeyAgreement, "", bits, c.dhSizeBands)
 }
 
 func (c *Catalogue) sizedDescriptor(name, family, primitive, oid string, bits int, bands []sizeBand) model.AlgorithmDescriptor {
@@ -817,7 +877,7 @@ func (c *Catalogue) Transition(classicalBits int, usage model.CryptoUsage, class
 	}
 	if selected == nil {
 		for i := range matching {
-			if matching[i].Usage == "any" {
+			if matching[i].Usage == string(usageAny) {
 				selected = &matching[i]
 				break
 			}

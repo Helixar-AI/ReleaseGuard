@@ -2,6 +2,7 @@ package cbom
 
 import (
 	"crypto/x509"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -9,38 +10,74 @@ import (
 	"github.com/Helixar-AI/ReleaseGuard/internal/model"
 )
 
+const (
+	ruleIDDeprecatedRSA       = "RG-CRYPTO-030"
+	ruleIDDeprecatedDSA       = "RG-CRYPTO-031"
+	ruleIDDeprecatedSignature = "RG-CRYPTO-032"
+	ruleIDUnclassified        = "RG-CRYPTO-090"
+)
+
+const signingKeyUsages = x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign | x509.KeyUsageCRLSign
+
 type matchedRule struct {
 	rule     Rule
 	severity string
 }
 
-// Classify assigns the catalogue rule and configured severity for an algorithm use.
-func Classify(alg model.AlgorithmDescriptor, usage model.CryptoUsage, sigHash string, selfSigned bool, cat *Catalogue, sev config.CBOMSeverities) model.Classification {
+// Classify assigns rules by catalogue class, asset kind, and usage. Signature hashes may be
+// supplied as a hash name or as a full signature-algorithm name. Transition dates use the
+// descriptor's class and strength even when a different rule wins. The usage-undetermined note
+// applies to every matching classical-priority signature rule with undetermined usage.
+func Classify(kind model.CryptoAssetKind, alg model.AlgorithmDescriptor, usage model.CryptoUsage, sigHash string, selfSigned bool, cat *Catalogue, sev config.CBOMSeverities) model.Classification {
 	class := alg.Class
-	if class == "" {
+	if class == "" || class == model.CryptoClassUnclassified {
 		class = model.CryptoClassUnclassified
+		usage = model.CryptoUsageUndetermined
+	} else if alg.Primitive == AlgorithmPrimitiveKeyAgreement {
+		usage = model.CryptoUsageKeyExchange
 	}
 	result := model.Classification{Class: class, Usage: usage}
 	if cat == nil {
+		if isKeyShapedAsset(kind) {
+			panic("catalogue is required to classify key-shaped assets")
+		}
 		return result
 	}
 
 	var matches []matchedRule
-	if id, kind, ok := algorithmRule(alg, usage); ok {
-		matches = appendMatchingRule(matches, id, kind, usage, cat, sev)
-		if id == "RG-CRYPTO-020" && usage == model.CryptoUsageUndetermined {
+	algorithmRuleMatched := false
+	for _, rule := range cat.RulesForClass(class) {
+		if rule.ID == ruleIDDeprecatedSignature || !deprecatedRuleMatchesFamily(rule, alg) || !ruleApplies(rule, kind, usage) {
+			continue
+		}
+		matches = appendMatchedRule(matches, rule, sev)
+		algorithmRuleMatched = true
+		if rule.Class == model.CryptoClassClassicalPriority && usage == model.CryptoUsageUndetermined {
 			result.Notes = append(result.Notes, model.CryptoNoteUsageUndetermined)
 		}
 	}
 
-	if signatureHashDeprecated(cat, sigHash) {
+	deprecatedHash := kind == model.CryptoAssetCertificate && signatureHashDeprecated(cat, sigHash)
+	if deprecatedHash {
 		if selfSigned {
 			result.Notes = append(result.Notes, model.CryptoNoteSelfSignedSignatureNotRated)
 		} else {
-			matches = appendMatchingRule(matches, "RG-CRYPTO-032", model.CryptoAssetCertificate, usage, cat, sev)
+			for _, rule := range cat.RulesForClass(model.CryptoClassDeprecated) {
+				if rule.ID == ruleIDDeprecatedSignature && ruleApplies(rule, kind, usage) {
+					matches = appendMatchedRule(matches, rule, sev)
+					break
+				}
+			}
 		}
 	}
 
+	if isKeyShapedAsset(kind) && !algorithmRuleMatched {
+		class = model.CryptoClassUnclassified
+		usage = model.CryptoUsageUndetermined
+		result.Class = class
+		result.Usage = usage
+		matches = appendMatchedRule(matches, unclassifiedFallback(cat), sev)
+	}
 	if alg.ClassicalSecurityBits > 0 {
 		result.Transition = cat.Transition(alg.ClassicalSecurityBits, usage, alg.Class)
 	}
@@ -67,9 +104,11 @@ func Classify(alg model.AlgorithmDescriptor, usage model.CryptoUsage, sigHash st
 }
 
 // UsageFromCertificate infers key use from X.509 key-usage bits and algorithm family.
+// A certificate without key-usage bits defaults to signature for EC and EdDSA families.
 func UsageFromCertificate(ku x509.KeyUsage, family string) model.CryptoUsage {
-	signingUsage := ku&(x509.KeyUsageDigitalSignature|x509.KeyUsageCertSign|x509.KeyUsageCRLSign) != 0
-	if strings.EqualFold(strings.TrimSpace(family), "rsa") && ku&x509.KeyUsageKeyEncipherment != 0 {
+	family = strings.ToLower(strings.TrimSpace(family))
+	signingUsage := ku&signingKeyUsages != 0
+	if family == AlgorithmFamilyRSA && ku&x509.KeyUsageKeyEncipherment != 0 {
 		return model.CryptoUsageKeyExchange
 	}
 	if ku&x509.KeyUsageKeyAgreement != 0 && !signingUsage {
@@ -78,51 +117,29 @@ func UsageFromCertificate(ku x509.KeyUsage, family string) model.CryptoUsage {
 	if signingUsage {
 		return model.CryptoUsageSignature
 	}
+	if ku == 0 {
+		switch family {
+		case AlgorithmFamilyECDSA, AlgorithmFamilyEd25519, AlgorithmFamilyEd448:
+			return model.CryptoUsageSignature
+		}
+	}
 	return model.CryptoUsageUndetermined
 }
 
-func algorithmRule(alg model.AlgorithmDescriptor, usage model.CryptoUsage) (string, model.CryptoAssetKind, bool) {
-	kind := model.CryptoAssetPrivateKey
-	switch alg.Class {
-	case model.CryptoClassPostQuantum:
-		return "RG-CRYPTO-001", kind, true
-	case model.CryptoClassHybrid:
-		return "RG-CRYPTO-002", kind, true
-	case model.CryptoClassClassicalInterim:
-		return "RG-CRYPTO-010", kind, true
-	case model.CryptoClassClassicalPriority:
-		switch usage {
-		case model.CryptoUsageSignature, model.CryptoUsageUndetermined:
-			return "RG-CRYPTO-020", kind, true
-		case model.CryptoUsageKeyExchange:
-			return "RG-CRYPTO-021", kind, true
-		}
-	case model.CryptoClassDeprecated:
-		if alg.Family == "diffie-hellman" {
-			return "RG-CRYPTO-035", model.CryptoAssetParameters, true
-		}
-		if strings.EqualFold(alg.Name, "DSA") || strings.EqualFold(alg.Family, "dsa") {
-			return "RG-CRYPTO-031", kind, true
-		}
-		return "RG-CRYPTO-030", kind, true
-	case model.CryptoClassUnclassified, "":
-		return "RG-CRYPTO-090", kind, true
+func deprecatedRuleMatchesFamily(rule Rule, alg model.AlgorithmDescriptor) bool {
+	if rule.Class != model.CryptoClassDeprecated {
+		return true
 	}
-	return "", "", false
-}
-
-func appendMatchingRule(matches []matchedRule, id string, kind model.CryptoAssetKind, usage model.CryptoUsage, cat *Catalogue, sev config.CBOMSeverities) []matchedRule {
-	rule, ok := cat.Rule(id)
-	if !ok || !ruleApplies(rule, kind, usage) {
-		return matches
+	switch rule.ID {
+	case ruleIDDeprecatedRSA:
+		return alg.Family == AlgorithmFamilyRSA
+	case ruleIDDeprecatedDSA:
+		return alg.Family == AlgorithmFamilyDSA
+	case ruleIDDeprecatedSignature:
+		return false
+	default:
+		return true
 	}
-	for _, match := range matches {
-		if match.rule.ID == rule.ID {
-			return matches
-		}
-	}
-	matches = append(matches, matchedRule{rule: rule, severity: ruleSeverity(rule, sev)})
-	return matches
 }
 
 func ruleApplies(rule Rule, kind model.CryptoAssetKind, usage model.CryptoUsage) bool {
@@ -137,36 +154,78 @@ func ruleApplies(rule Rule, kind model.CryptoAssetKind, usage model.CryptoUsage)
 		return false
 	}
 	for _, candidate := range rule.Usage {
-		if candidate == usage || candidate == model.CryptoUsage("any") {
+		if candidate == usage || candidate == usageAny {
 			return true
 		}
 	}
 	return false
 }
 
-func ruleSeverity(rule Rule, sev config.CBOMSeverities) string {
+func appendMatchedRule(matches []matchedRule, rule Rule, sev config.CBOMSeverities) []matchedRule {
+	for _, match := range matches {
+		if match.rule.ID == rule.ID {
+			return matches
+		}
+	}
+	severity, ok := ruleSeverity(rule, sev)
+	if !ok {
+		panic(fmt.Sprintf("unknown CBOM severity key %q for rule %q", rule.SeverityKey, rule.ID))
+	}
+	return append(matches, matchedRule{rule: rule, severity: severity})
+}
+
+func unclassifiedFallback(cat *Catalogue) Rule {
+	for _, rule := range cat.RulesForClass(model.CryptoClassUnclassified) {
+		if rule.ID == ruleIDUnclassified {
+			return rule
+		}
+	}
+	panic("unclassified fallback rule is missing from the catalogue")
+}
+
+func isKeyShapedAsset(kind model.CryptoAssetKind) bool {
+	switch kind {
+	case model.CryptoAssetCertificate, model.CryptoAssetPrivateKey, model.CryptoAssetPublicKey, model.CryptoAssetParameters:
+		return true
+	default:
+		return false
+	}
+}
+
+func ruleSeverity(rule Rule, sev config.CBOMSeverities) (string, bool) {
 	switch rule.SeverityKey {
 	case "post_quantum":
-		return sev.PostQuantum
+		return configuredSeverity(sev.PostQuantum)
 	case "hybrid":
-		return sev.Hybrid
+		return configuredSeverity(sev.Hybrid)
 	case "classical_interim":
-		return sev.ClassicalInterim
+		return configuredSeverity(sev.ClassicalInterim)
 	case "classical_priority_signature":
-		return sev.ClassicalPrioritySignature
+		return configuredSeverity(sev.ClassicalPrioritySignature)
 	case "classical_priority_key_exchange":
-		return sev.ClassicalPriorityKeyExchange
+		return configuredSeverity(sev.ClassicalPriorityKeyExchange)
 	case "deprecated":
-		return sev.Deprecated
+		return configuredSeverity(sev.Deprecated)
 	case "ca_bundle":
-		return sev.CABundle
+		return configuredSeverity(sev.CABundle)
 	case "unclassified":
-		return sev.Unclassified
+		return configuredSeverity(sev.Unclassified)
 	case "none":
-		return rule.IntendedDefault
-	default:
-		return rule.IntendedDefault
+		if rule.IntendedDefault == "" {
+			return "", true
+		}
+		if validCatalogueSeverity(rule.IntendedDefault) {
+			return rule.IntendedDefault, true
+		}
 	}
+	return "", false
+}
+
+func configuredSeverity(severity string) (string, bool) {
+	if severity == "" {
+		return "", false
+	}
+	return severity, true
 }
 
 func severityRank(severity string) int {
@@ -181,13 +240,14 @@ func severityRank(severity string) int {
 		return 2
 	case model.SeverityInfo:
 		return 1
-	case "pass":
+	case severityPass:
 		return 0
 	default:
 		return -1
 	}
 }
 
+// signatureHashDeprecated accepts a hash name or a full signature-algorithm name.
 func signatureHashDeprecated(cat *Catalogue, sigHash string) bool {
 	if strings.TrimSpace(sigHash) == "" {
 		return false
