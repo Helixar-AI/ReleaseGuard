@@ -29,6 +29,10 @@ inputs:
     description: Generate a Software Bill of Materials
     required: false
     default: "false"
+  cbom:
+    description: Generate a Cryptographic Bill of Materials during check
+    required: false
+    default: "false"
   fix:
     description: Apply safe hardening transforms before scanning
     required: false
@@ -99,13 +103,18 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.create-issues == 'true' && github.token || '' }}
+        CBOM_ENABLED: ${{ inputs.cbom }}
       run: |
         REPORT=".releaseguard/report.${{ inputs.format }}"
+        CBOM_ARGS=()
+        if [ "$CBOM_ENABLED" = "true" ]; then
+          CBOM_ARGS+=(--cbom)
+        fi
         # Capture exit code so we always write outputs even on policy failure.
         releaseguard check "${{ inputs.path }}" \
           --config "${{ inputs.config }}" \
           --format "${{ inputs.format }}" \
-          --out "$REPORT" || CHECK_EXIT=$?
+          --out "$REPORT" "${CBOM_ARGS[@]}" || CHECK_EXIT=$?
         echo "report-path=${REPORT}" >> "$GITHUB_OUTPUT"
         echo "evidence-dir=.releaseguard" >> "$GITHUB_OUTPUT"
         if [ "${CHECK_EXIT:-0}" -ne 0 ]; then
